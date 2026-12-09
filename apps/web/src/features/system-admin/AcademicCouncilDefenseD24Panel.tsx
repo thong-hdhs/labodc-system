@@ -122,7 +122,7 @@ export const AcademicCouncilDefenseD24Panel: React.FC = () => {
       }}
     >
       <h3>
-        Niêm phong Vĩnh viễn Sổ cái 70/20/10 & Nghiệm thu Hội đồng Bảo vệ Đồ án (Gate D24)
+        Niêm phong sổ cái & nghiệm thu hội đồng bảo vệ
       </h3>
       {message && <p style={{ color: '#15803d', fontWeight: 600 }}>{message}</p>}
       {error && <p style={{ color: '#b91c1c', fontWeight: 600 }}>{error}</p>}

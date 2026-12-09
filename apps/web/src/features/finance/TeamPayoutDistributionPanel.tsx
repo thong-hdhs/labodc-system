@@ -141,7 +141,7 @@ export const TeamPayoutDistributionPanel: React.FC<{
       }}
     >
       <h2>
-        Phân bổ Quỹ 70% Theo Đóng góp Thành viên, Chi trả Ngân hàng & Biên lai Doanh nghiệp (Ngày D17 — REQ-FIN-03)
+        Phân bổ quỹ 70% & chi trả cho thành viên
       </h2>
 
       {statusMsg && (

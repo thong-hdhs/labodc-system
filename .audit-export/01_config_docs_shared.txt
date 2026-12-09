@@ -1,0 +1,759 @@
+﻿
+===== FILE: package.json =====
+
+{
+  "name": "labodc-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LabOdc - Enterprise-Student Collaboration Platform at UTH",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run test:e2e --workspace=apps/api",
+    "dev:api": "npm run start:dev --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}
+
+===== FILE: tsconfig.base.json =====
+
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "paths": {
+      "@labodc/shared-types": ["./packages/shared-types/src/index.ts"]
+    }
+  }
+}
+
+===== FILE: labodc_project_requirements.md =====
+
+# LabOdc 
+**English:** LabOdc - A System for Managing Enterprise-Student Collaborations at UTH on Real-World Projects
+**Vietnamese:** LabOdc - Hệ thống quản lý kết nối doanh nghiệp với sinh viên UTH trong dự án thực tế.
+**Abbreviation:** LabOdc.
+
+## 3.2. Context & Problem Statement
+- In the era of digital transformation and globalization, the demand for high-quality IT talent is rapidly increasing. However, enterprises—especially SMEs and startups—face challenges adopting the ODC model due to limited resources, talent–experience gap, and lack of a transparent collaboration platform:
+  - **Limited resources:** SMEs and startups often require technology projects but lack sufficient budget and manpower.
+  - **Talent–experience gap:** UTH University students possess strong theoretical knowledge but have limited real-world project experience, making it difficult to meet enterprise expectations.
+  - **Labor market mismatch:** Enterprises seek experienced IT professionals, while fresh graduates struggle to meet industry standards.
+  - **No official connection platform:** There is currently no transparent channel for enterprises and students to collaborate effectively.
+  - **High project risks:** Many projects stall due to high costs, unreliable human resources, and the absence of a fair and transparent funding mechanism.
+
+## 3.3. Our Solution
+- LabOdc provides a non-profit Lab-based ODC System designed specifically for UTH University, enabling enterprises and students across multiple disciplines to collaborate on real-world projects with transparency and accountability.
+  - **Project Connection & Validation:** Enterprises submit projects, Lab validates information before publishing.
+  - **Team Formation:** Students voluntarily join projects; teams are recorded with clear lead and mentor roles.
+  - **Supervised Operation:** Mentors oversee progress and submit monthly/phase reports to Lab. Task breakdown and tracking are performed using standardized Excel/Docs templates provided by LabOdc, ensuring consistency without relying on external project management platforms (e.g., Jira, Trello).
+  - **Transparent Fund & Payment:** Enterprise contributions are distributed under a fixed 70/20/10 rule (Team/Mentor/Lab), visible to all stakeholders.
+  - **Hybrid Fund Support:** In case enterprises delay payments, Lab temporarily advances support to ensure students and mentors still receive allowances on time.
+  - **Risk & Contribution Recording:** The system records deliverables, late payments, cancellations, and team contributions for accountability.
+
+- **Benefits for Businesses:**
+  - With LabOdc, businesses can:
+    - Cost-effective access to IT talent.
+    - Transparency in fund allocation and project progress.
+    - Reduced risk: Lab enforces rules on payments, cancellations, and reporting.
+    - Flexibility: Engage in small-scale projects without handling training or HR processes.
+
+- **Key Features of LabOdc include:**
+
+### 3.3.1. Enterprise Dashboard
+- Register & manage business profile.
+- Submit projects for validation.
+- Make payments, request cancellations/scope changes.
+- View reports, acceptance results, and evaluations.
+
+### 3.3.2. Candidate Portal
+- Manage personal profile (skills, certifications, portfolio).
+- Join approved projects, view assigned tasks.
+- Talent Leader: manage fund redistribution, submit performance reports.
+
+### 3.3.3. Mentor Dashboard
+- Accept project invitations, interview candidates (if required).
+- Break down tasks using LabOdc Excel templates.
+- Evaluate talents, compile & submit reports.
+- Confirm redistribution & appoint team lead.
+
+*Note: Task breakdown and tracking are performed using standardized Excel/Docs templates officially provided by LabOdc. This guarantees a consistent process across all projects, without requiring integration with external project management platforms such as Jira or Trello.*
+
+### 3.3.4. Lab Admin Dashboard
+- Manage enterprises, projects, mentors, and talents.
+- Validate proposals & allocate funds (70/20/10).
+- Publish transparency reports & monthly summaries.
+- Approve/disapprove scope change requests.
+
+### 3.3.5. System Admin Dashboard
+- Configure system settings.
+- Manage roles, permissions, and technical users.
+- Maintain Excel templates.
+
+## 3.4. Actors
+
+### 3.4.1. System Administrator
+- Manage system configuration, roles, permissions, and Excel templates.
+
+### 3.4.2. Company (Enterprise)
+- Register business account, propose projects, make payments, request scope changes/cancellation, evaluate results.
+
+### 3.4.3. Talent (Candidate)
+- Register, join projects, view assigned tasks, receive mentor feedback.
+
+### 3.4.4. Talent Leader 
+*(A designated Talent role, appointed by the Mentor or elected by the team)*
+- Redistribute funds to members, submit team reports, represent team in communications.
+
+### 3.4.5. Mentor
+- Guide teams, assign tasks, evaluate performance, compile reports, confirm redistribution, optionally appoint team lead.
+
+### 3.4.6. Lab Administrator
+- Validate enterprises/projects, manage businesses/projects/mentors/talents, allocate funds, publish reports.
+
+## 3.5. Non-functional requirements
+- **System Reliability:** 99.0% uptime for both the candidate/enterprise portal and admin dashboard.
+- **Performance:** The portal and dashboard must be responsive, with job/project listings loading under 5 seconds; payment processing under 3 seconds.
+- **Scalability:** The system must support hundreds of concurrent users and a high volume of applications and training sessions during recruitment or onboarding peaks.
+- **Security:** All user data, especially payment information, must be encrypted.
+- **User Experience (UX):** The portal must have an intuitive, professional interface for candidates and enterprises. The admin dashboard must be straightforward for administrators and trainers.
+
+## 3.6. Main Proposal Content (System Requirements and Deliverables)
+
+### 3.6.1. Documentation Requirements
+- Complete software development lifecycle documentation using UML 2.0.
+- Required documents:
+  - User Requirements Document (URD)
+  - Software Requirements Specification (SRS)
+  - Software Architecture Document (SAD)
+  - Detailed Design Document (DDD)
+  - Implementation Documentation
+  - Test Documentation
+  - Installation Guide
+  - Source Code Documentation
+  - Deployment Package Documentation
+
+### 3.6.2. Technical Stack
+- **Backend:** NodeJS, NestJS
+- **Database:** PostgreSQL, Redis, Elasticsearch
+- **Mobile App (Frontend):** Flutter
+- **Web (Frontend):** ReactJs with Typescript
+- **Third-party Services:** PayOS, Cloudinary
+- **Deployment:** Docker, AWS
+
+### 3.6.3. System Components
+- **Applications:**
+  - **LabOdc Portal:** For candidates and enterprises (web-based).
+  - **Admin Dashboard:** A web-based application for administrators and trainers.
+  - **Backend Services:** RESTful APIs to handle all data and business logic.
+- **Data Storage:**
+  - **PostgreSQL:** To store user data, job/project information, transactions (payments/rewards), and training modules.
+  - **Cloudinary:** To store user avatars, training documents, and portfolio images.
+- **Architecture:**
+  - **RESTful API:** For communication between the mobile app, dashboard, and backend.
+  - **Authentication:** JWT (JSON Web Tokens) for secure user sessions.
+
+===== FILE: labodc_agile_mvp_roadmap_vi.md =====
+
+# Chiến lược triển khai LabOdc theo Agile: MVP trước, mở rộng sau
+
+> **Mục đích:** Chuyển yêu cầu LabOdc thành một lộ trình triển khai có thể bắt đầu ngay, kiểm soát được phạm vi và tạo ra sản phẩm chạy được theo từng đợt.  
+> **Căn cứ:** `labodc_project_requirements.md`.  
+> **Ràng buộc thời gian/nguồn lực:** Tổng thời gian là **40 ngày từ D1 đến ngày bàn giao**; nhóm chọn giữ toàn bộ phạm vi với **2 sinh viên vibecode/AI-assisted**. Ngày 40 là sản phẩm đầy đủ theo baseline, production và được khách hàng nghiệm thu. Với thông tin hiện có, mục tiêu này **rủi ro rất cao/chưa chứng minh khả thi**. Kế hoạch cần forecast capacity thực tế, dùng AI có kiểm soát và báo rủi ro minh bạch; AI-generated code không thay thế review, kiểm thử hay trách nhiệm production.
+
+## 1. Tóm tắt đề xuất
+
+LabOdc hiện được mô tả như một hệ sinh thái lớn gồm cổng doanh nghiệp, cổng sinh viên, bảng điều khiển mentor và Lab, quản trị hệ thống, thanh toán, phân phối quỹ, hỗ trợ tạm ứng, báo cáo, ứng dụng di động và nhiều thành phần hạ tầng. Nếu triển khai tất cả cùng lúc, nhóm có nguy cơ hoàn thành nhiều màn hình rời rạc nhưng không có quy trình đầu-cuối đáng tin cậy.
+
+**Đề xuất:** phát triển tăng dần theo các lát cắt dọc (vertical slices), mỗi lát cắt bao gồm giao diện, API, dữ liệu, quyền truy cập và kiểm thử. MVP là mốc kiểm chứng sớm, không phải phạm vi cuối cùng. Sản phẩm bàn giao ngày 40 phải bao phủ đầy đủ các yêu cầu đã thống nhất từ khách hàng, gồm:
+
+1. Doanh nghiệp tạo đề xuất dự án.
+2. Lab xem xét và duyệt hoặc từ chối.
+3. Dự án đã duyệt được công bố.
+4. Sinh viên xem dự án và gửi đăng ký tham gia.
+5. Lab/mentor xem danh sách đăng ký và cập nhật kết quả.
+6. Các bên theo dõi trạng thái dự án và lịch sử thay đổi.
+7. Mentor và trưởng nhóm quản lý đội, nhiệm vụ theo biểu mẫu chuẩn, báo cáo, đánh giá và đóng góp.
+8. Lab quản lý doanh nghiệp, dự án, mentor, sinh viên, phê duyệt, phân bổ quỹ và báo cáo minh bạch.
+9. Quản trị viên hệ thống quản lý cấu hình, vai trò/quyền và mẫu Excel.
+10. Các luồng thanh toán, phân bổ 70/20/10, yêu cầu đổi phạm vi/hủy và cơ chế hỗ trợ quỹ được triển khai theo chính sách đã được khách hàng phê duyệt.
+11. Portal web, dashboard quản trị và ứng dụng di động Flutter được hoàn thiện theo phạm vi nền tảng được xác nhận.
+
+MVP có thể bắt đầu bằng lát cắt web để xác minh luồng nghiệp vụ, nhưng không được dùng điều đó để loại các deliverable bắt buộc khỏi phạm vi bàn giao. Các yêu cầu về thanh toán, tạm ứng, ứng dụng di động, Redis/Elasticsearch và hạ tầng AWS phải được làm rõ, ước lượng và đưa vào kế hoạch phát hành. Không xử lý tiền thật cho tới khi quy trình nghiệp vụ, tài khoản nhà cung cấp, bảo mật và phê duyệt production sẵn sàng.
+
+## 2. Định nghĩa thành công
+
+MVP thành công ở mốc giữa khi luồng cốt lõi có thể kiểm chứng. **Bàn giao cuối cùng thành công** khi toàn bộ phạm vi đã chốt từ tài liệu yêu cầu và các quyết định nghiệp vụ bổ sung được triển khai, kiểm thử, vận hành trên production và được khách hàng nghiệm thu.
+
+### Tiêu chí đo lường ban đầu
+
+- Một doanh nghiệp có thể gửi đề xuất dự án và xem trạng thái xử lý.
+- Lab có thể xem hàng đợi, duyệt/từ chối kèm lý do; quyết định được lưu cùng thời điểm và người thực hiện.
+- Sinh viên có thể tìm dự án đã công bố và đăng ký; không thể đăng ký trùng hoặc đăng ký dự án chưa mở.
+- Lab/mentor có thể xem và cập nhật kết quả đăng ký theo quyền được cấp.
+- Các vai trò không thể truy cập dữ liệu hoặc thao tác không được phép bằng cách gọi API trực tiếp.
+- Các luồng chính có kiểm thử tự động và có dữ liệu demo có thể tái tạo.
+- Người dùng thử nghiệm hiểu được bước tiếp theo mà không cần hướng dẫn trực tiếp từ lập trình viên.
+- Các chức năng và vai trò trong phạm vi được ký duyệt đều có tiêu chí nghiệm thu và bằng chứng kiểm thử.
+- Các tích hợp thanh toán, lưu trữ tài liệu, ứng dụng di động và các dịch vụ hạ tầng bắt buộc hoạt động ở môi trường production theo chính sách đã duyệt.
+- Ứng dụng production có HTTPS, cấu hình bí mật ngoài source code, sao lưu cơ sở dữ liệu có kiểm tra khôi phục, log/giám sát lỗi và quy trình rollback đã diễn tập.
+- Tài khoản production, quyền quản trị, người trực vận hành và cách báo lỗi đã được bàn giao rõ ràng.
+
+Các NFR ghi trong yêu cầu — 99% uptime, hàng trăm người dùng đồng thời, danh sách dự án dưới 5 giây và xử lý thanh toán dưới 3 giây — phải được chuyển thành kịch bản/điều kiện đo cụ thể và kiểm thử trong môi trường tương ứng. Không được tuyên bố đạt chỉ dựa trên một bản deploy; các chỉ số production cần có monitoring và kết quả kiểm thử làm bằng chứng.
+
+## 3. Phạm vi theo giai đoạn
+
+### Giai đoạn 0 — Khám phá và chốt phạm vi
+
+**Mục tiêu:** giảm mơ hồ nghiệp vụ trước khi viết nhiều mã.
+
+- Phỏng vấn đại diện doanh nghiệp, sinh viên, mentor và Lab; xác nhận ai có quyền thực hiện từng quyết định.
+- Vẽ quy trình hiện tại và quy trình mục tiêu từ gửi dự án đến kết thúc dự án.
+- Thống nhất trạng thái và quy tắc chuyển trạng thái của dự án/đăng ký.
+- Xác nhận dữ liệu bắt buộc, hồ sơ người dùng, điều kiện tham gia và cách xử lý khiếu nại/hủy.
+- Xác nhận ý nghĩa “thanh toán”, “phân phối quỹ”, “tạm ứng”; người chịu trách nhiệm pháp lý và cách đối soát.
+- Chọn lát cắt đầu tiên để kiểm chứng nhanh; đề xuất bắt đầu bằng web responsive, đồng thời lập kế hoạch riêng cho Flutter để vẫn đáp ứng baseline cuối.
+- Phân rã toàn bộ yêu cầu thành backlog, tiêu chí nghiệm thu, ma trận truy vết và danh sách câu hỏi chưa được quyết định.
+
+**Đầu ra:** sơ đồ actor/use case, luồng nghiệp vụ, glossary, baseline yêu cầu đầy đủ, traceability matrix, backlog theo release, wireframe cho các actor, quyết định kiến trúc ban đầu, danh sách rủi ro và tiêu chí nghiệm thu.
+
+### Giai đoạn 1 — Nền tảng và MVP dự án/tuyển chọn (D5–D10)
+
+Đây là phiên bản nhỏ đầu tiên để xác nhận luồng và kiến trúc, không phải sản phẩm bàn giao cuối cùng.
+
+**Bao gồm:**
+
+- Đăng nhập và phân quyền tối thiểu cho doanh nghiệp, sinh viên, Lab/mentor.
+- Hồ sơ doanh nghiệp và hồ sơ sinh viên ở mức tối thiểu.
+- Doanh nghiệp tạo, sửa bản nháp và gửi đề xuất dự án.
+- Lab xem, yêu cầu bổ sung, duyệt hoặc từ chối đề xuất.
+- Công bố/đóng dự án đã duyệt.
+- Sinh viên duyệt danh sách, xem chi tiết và gửi/hủy đăng ký theo quy tắc đã thống nhất.
+- Lab/mentor xem danh sách ứng viên và cập nhật trạng thái đăng ký.
+- Trang tổng quan theo vai trò và lịch sử hoạt động thiết yếu.
+- Dữ liệu mẫu có kiểm soát, hướng dẫn chạy cục bộ và triển khai production.
+
+**Không đưa vào MVP đầu tiên:** các hạng mục phức tạp này được hoãn khỏi lát cắt D5–D10, nhưng nếu thuộc yêu cầu khách hàng đã ký duyệt thì vẫn phải hoàn thành và nghiệm thu trước ngày 40: thanh toán production, phân bổ 70/20/10, cơ chế tạm ứng, ứng dụng Flutter, báo cáo minh bạch và các tích hợp dịch vụ bắt buộc. Mỗi hạng mục cần điều kiện đầu vào/đầu ra, chủ sở hữu nghiệp vụ và tiêu chí nghiệm thu rõ ràng.
+
+### Giai đoạn 2 — Mentor, nhóm, vận hành và tài chính ban đầu (D11–D20)
+
+- D11–D14: xử lý đổi scope/hủy, mentor review/invitation, quản lý Lab, lập nhóm/leader, system settings và task/template.
+- D15–D19: PayOS sandbox/webhook, report/deliverable, ledger/đánh giá/đóng góp, advance/reporting, transparency report và Cloudinary theo lịch phân công.
+- D20: tích hợp, E2E, cập nhật tài liệu/traceability và review staging.
+
+### Giai đoạn 3 — Search, Flutter, tài chính và tích hợp hệ thống (D21–D31)
+
+- D21–D28: search/cache, các luồng Flutter, payment reconciliation/error/refund, phân phối quỹ theo policy, báo cáo quản trị, deploy rehearsal và mobile build.
+- D29–D31: đóng requirement gaps, regression theo miền, tích hợp/security test và release candidate staging.
+- Mọi tích hợp/tài chính production chỉ hoạt động theo baseline, policy và phê duyệt đã ký; không bật tiền thật khi chưa đủ điều kiện.
+
+Các giai đoạn 1–3 là thứ tự phát triển trong cùng 40 ngày, không phải cam kết chuyển yêu cầu baseline sang sau ngày bàn giao. Ngày và task chi tiết theo [file phân công từng ngày](./implementation-plan/07-phan-cong-tung-ngay.md), là nguồn chuẩn; các file giai đoạn được căn chỉnh theo lịch này. Sau ngày 40 chỉ còn việc ngoài baseline hoặc các thay đổi được khách hàng phê duyệt riêng.
+
+## 4. Kế hoạch triển khai Agile trong 40 ngày
+
+MVP là mốc kiểm chứng giữa chặng; ngày 40 phải hoàn tất toàn bộ baseline khách hàng ký duyệt, production và nghiệm thu. Lịch chi tiết, đầu vào/đầu ra, owner và gate nằm trong [bộ kế hoạch theo giai đoạn](./implementation-plan/00-ke-hoach-tong-the.md). Các mốc thống nhất:
+
+| Giai đoạn | Ngày | Mục tiêu |
+|---|---:|---|
+| 0. Khởi động và baseline | D1–D4 | Chốt yêu cầu, chính sách, acceptance criteria, nguồn lực và khả thi |
+| 1. Nền tảng và MVP dự án/tuyển chọn | D5–D10 | Auth/RBAC và luồng doanh nghiệp → Lab → công bố → Talent đăng ký |
+| 2. Mentor, nhóm, vận hành và tài chính ban đầu | D11–D20 | Mentor/team/task/report; các lát cắt PayOS/ledger/file theo policy |
+| 3. Search, Flutter, tài chính và tích hợp | D21–D31 | Mobile, search/cache, tài chính còn lại, regression và release candidate |
+| 4. Kiểm thử, UAT, production | D32–D40 | Hardening, NFR, UAT, rollout, nghiệm thu, bàn giao |
+
+Các giai đoạn là mốc kiểm soát theo [kế hoạch phân công từng ngày](./implementation-plan/07-phan-cong-tung-ngay.md), nguồn chuẩn về ngày và task. Với 2 người, không thể giả định BA, Backend, Web, Flutter, QA, Security và DevOps đều là luồng song song chuyên trách. QA, DevOps, security, tài liệu và spike tích hợp vẫn phải làm từ D1 nhưng sẽ cạnh tranh thời gian với phát triển. Cuối D4 cần forecast capacity toàn bộ baseline; nếu đỏ, báo cụ thể khoảng thiếu và xin PO/mentor hỗ trợ. Giữ baseline đã chốt, không âm thầm bỏ yêu cầu hay hạ tiêu chí nghiệm thu.
+
+**Cách tính capacity tại D4:** `2 người × số ngày làm thực tế × số giờ tập trung/người/ngày`, sau đó trừ thời gian họp, học tập, review, kiểm thử, tích hợp, UAT và sửa lỗi. Ví dụ 4 giờ tập trung/ngày trong 40 ngày chỉ tạo 320 giờ gross trước các phần bị trừ; không được lập kế hoạch theo giả định làm toàn thời gian nếu thực tế không phải vậy.
+
+**Phân công thực tế:** Sinh viên A làm primary backend/domain/data; Sinh viên B làm primary client/UI; cả hai luân phiên phân tích, test, review chéo, tài liệu và deploy. Flutter, payments thật, AWS production và security-sensitive work cần mentor/reviewer có kinh nghiệm; nếu không có, phải báo rủi ro và xin quyết định scope/hạn, không giao code cho AI rồi coi là nghiệm thu.
+
+Mỗi sprint cần planning, sync ngắn hằng ngày, refinement, demo với PO và retrospective. Mỗi story đi qua giao diện, API, dữ liệu, authorization, kiểm thử và tài liệu; deploy staging tối thiểu mỗi sprint. Yêu cầu NFR phải có cách đo/ngưỡng pass cụ thể; thanh toán production chỉ được bật sau khi chính sách, vận hành và phê duyệt phù hợp đã hoàn tất.
+
+## 5. Backlog ưu tiên mẫu
+
+### P0 — Nền tảng/MVP để xác minh sớm
+
+1. Là người dùng, tôi có thể đăng nhập để truy cập đúng chức năng theo vai trò.
+2. Là doanh nghiệp, tôi có thể tạo và gửi đề xuất dự án để Lab xem xét.
+3. Là Lab, tôi có thể xem hàng đợi và duyệt/từ chối/yêu cầu bổ sung dự án.
+4. Là doanh nghiệp, tôi có thể theo dõi trạng thái và lý do xử lý đề xuất.
+5. Là Lab, tôi có thể công bố/đóng dự án đã duyệt.
+6. Là sinh viên, tôi có thể xem và tìm dự án đang nhận đăng ký.
+7. Là sinh viên, tôi có thể đăng ký tham gia và xem trạng thái đăng ký.
+8. Là Lab/mentor, tôi có thể xem danh sách đăng ký và cập nhật kết quả.
+9. Là quản trị viên, tôi có thể quản lý người dùng/khóa tài khoản ở mức tối thiểu để xử lý vận hành.
+
+### P1 — Bắt buộc hoàn thành trước nghiệm thu cuối ngày 40
+
+- Quản lý mentor và mời mentor vào dự án.
+- Tạo nhóm, chỉ định trưởng nhóm, phân công thành viên.
+- Nộp báo cáo theo giai đoạn/tháng, tài liệu và kết quả nghiệm thu theo biểu mẫu.
+- Đánh giá, ghi nhận đóng góp và quy trình trưởng nhóm phân phối quỹ nếu được chính sách xác nhận.
+- Yêu cầu thay đổi phạm vi/hủy và quy trình phê duyệt.
+- Dashboard doanh nghiệp, ứng viên, mentor, Lab và system admin theo yêu cầu.
+- Thanh toán/tích hợp PayOS, quy tắc 70/20/10, hỗ trợ tạm ứng và đối soát theo chính sách đã duyệt.
+- Flutter, Cloudinary, Redis, Elasticsearch, Docker/AWS và các thành phần được khách hàng xác nhận là bắt buộc.
+- Báo cáo minh bạch, lịch sử kiểm toán, cấu hình vai trò/quyền và quản lý mẫu Excel.
+
+### Hạng mục cần đặc tả/đo trước khi nghiệm thu
+
+- Mức 99% uptime: kỳ đo, thời gian bảo trì và ngoại lệ.
+- “Hàng trăm concurrent users”: số người dùng đồng thời, kịch bản tải và thời lượng test.
+- “Dưới 5 giây” và “dưới 3 giây”: điểm bắt đầu/kết thúc, môi trường, percentile và cách loại trừ lỗi bên thứ ba.
+- Thanh toán, tạm ứng, phân bổ và hoàn tiền: trạng thái, quy tắc làm tròn, webhook, đối soát, người duyệt, xử lý giao dịch lỗi và trách nhiệm vận hành.
+
+MoSCoW/WSJF dùng để sắp thứ tự phát triển và giảm rủi ro, **không được dùng để tự ý loại yêu cầu bắt buộc**. Chỉ khách hàng/PO có thẩm quyền mới chấp thuận thay đổi phạm vi hoặc tiêu chí nghiệm thu.
+
+## 6. Ví dụ tiêu chí nghiệm thu
+
+### Gửi và duyệt đề xuất dự án
+
+- Đề xuất bắt buộc có các trường đã được Lab thống nhất; lỗi được hiển thị ngay tại trường liên quan.
+- Doanh nghiệp chỉ sửa bản nháp hoặc đề xuất được trả về bổ sung; không tự sửa nội dung đã duyệt trái quy trình.
+- Lab có thể duyệt, từ chối hoặc yêu cầu bổ sung; thao tác từ chối/yêu cầu bổ sung cần có lý do.
+- Mỗi thay đổi trạng thái lưu người thao tác, thời điểm và trạng thái trước/sau.
+- Chỉ Lab có quyền duyệt; kiểm tra quyền được thực hiện ở API, không chỉ ẩn nút trên giao diện.
+
+### Đăng ký tham gia dự án
+
+- Chỉ dự án đã công bố và đang nhận đăng ký mới cho phép đăng ký.
+- Một sinh viên không thể tạo nhiều đăng ký hoạt động cho cùng dự án.
+- Hệ thống hiển thị xác nhận khi đăng ký thành công và trạng thái hiện tại.
+- Sinh viên chỉ xem dữ liệu của mình; mentor/Lab chỉ xem dữ liệu theo phạm vi được giao.
+- Các trường hợp cạnh tranh (đăng ký đồng thời, dự án vừa đóng) được xử lý nhất quán ở backend.
+
+## 7. Cách tổ chức Agile cho nhóm đồ án
+
+### Vai trò gợi ý
+
+- **Product Owner:** một người đại diện nghiệp vụ/Lab hoặc thành viên nhóm được chỉ định; có quyền quyết định thứ tự backlog và trả lời câu hỏi nghiệp vụ.
+- **Scrum Master/facilitator:** luân phiên hoặc một thành viên đảm bảo nhóm gỡ trở ngại, giữ nhịp và cải tiến cách làm.
+- **Nhóm phát triển:** frontend, backend, QA/kiểm thử, DevOps/tài liệu là trách nhiệm; nhóm nhỏ có thể kiêm nhiệm nhưng cần người chịu trách nhiệm rõ cho từng phần.
+- **Người phản biện/đại diện người dùng:** mentor, sinh viên, doanh nghiệp hoặc giảng viên tham gia review theo khả năng.
+
+### Nhịp làm việc mỗi sprint
+
+1. **Sprint Planning:** chọn mục tiêu sprint; phân rã story thành việc nhỏ; chỉ nhận việc có tiêu chí nghiệm thu và phụ thuộc rõ.
+2. **Daily sync ngắn:** mỗi người nêu tiến triển, việc tiếp theo và blocker; cập nhật bảng công việc, không biến thành buổi báo cáo dài.
+3. **Refinement:** làm rõ các story sắp tới, xác nhận quy tắc và kiểm tra độ lớn trước sprint kế tiếp.
+4. **Sprint Review:** demo trực tiếp sản phẩm chạy được cho người liên quan; ghi nhận phản hồi thành backlog, không sửa phạm vi giữa sprint tùy tiện.
+5. **Retrospective:** chọn 1–2 cải tiến cụ thể cho sprint sau và theo dõi kết quả.
+
+Dùng một bảng công việc đơn giản với các cột **Backlog → Ready → In Progress → Review/Test → Done**. Hạn chế số việc đang làm đồng thời; ưu tiên hoàn tất việc đang dở hơn khởi động thêm nhiều nhánh.
+
+## 8. Quy tắc chất lượng và hoàn thành
+
+### Definition of Ready
+
+Một story chỉ vào sprint khi:
+
+- Nêu được actor, nhu cầu và giá trị.
+- Có tiêu chí nghiệm thu kiểm chứng được.
+- Có quy tắc quyền/trạng thái và dữ liệu liên quan.
+- Các phụ thuộc đã biết; thiết kế đủ để bắt đầu, nhưng không khóa cứng mọi chi tiết.
+- Có thể hoàn thành trong một sprint hoặc đã được chia nhỏ.
+
+### Definition of Done
+
+- Code đã được review và hợp nhất theo quy ước nhóm.
+- Có kiểm thử phù hợp: unit cho logic, integration cho API/quyền/dữ liệu và luồng đầu-cuối cho các kịch bản quan trọng.
+- Không còn lỗi chặn ở luồng nghiệm thu; lỗi còn lại được ghi backlog.
+- UI có trạng thái loading, empty, success và error; lỗi API không bị che giấu.
+- Phân quyền được kiểm tra phía server; dữ liệu nhạy cảm không ghi vào log.
+- Migration/schema và dữ liệu mẫu được cập nhật nếu cần.
+- Tài liệu chạy/test và tài liệu liên quan được cập nhật.
+- Mọi yêu cầu trong baseline được liên kết tới test case và kết quả UAT; các sai khác/giới hạn được khách hàng chấp thuận tường minh.
+- Bản phát hành bàn giao được triển khai và smoke test trên production; các luồng theo vai trò và tích hợp được kiểm tra trên môi trường đích.
+- Có cấu hình HTTPS và secrets an toàn, phân quyền tài khoản vận hành, sao lưu tự động, log/giám sát lỗi và hướng dẫn rollback.
+- Nhóm đã thử khôi phục backup trên môi trường kiểm tra; hướng dẫn vận hành và người tiếp nhận được xác nhận.
+
+## 9. Kiến trúc và kỹ thuật: làm đủ, chưa làm thừa
+
+### Kiến trúc mục tiêu theo baseline
+
+- **Web:** React + TypeScript cho portal và dashboard.
+- **Mobile:** Flutter theo các use case/actor đã chốt; xác định trước nền tảng phát hành (Android/iOS), cơ chế phân phối và tiêu chí nghiệm thu.
+- **Backend:** NestJS REST API; xác thực và authorization tập trung, kiểm tra dữ liệu đầu vào, quy tắc nghiệp vụ đặt ở backend.
+- **Dữ liệu:** PostgreSQL là nguồn dữ liệu chuẩn; Redis và Elasticsearch được dùng cho mục đích cụ thể đã xác định, không chỉ thêm theo tên trong stack.
+- **Dịch vụ:** PayOS, Cloudinary và AWS được tích hợp theo các luồng production được khách hàng duyệt; xác nhận tài khoản, credentials, sandbox/production và chi phí từ D1.
+- **Vận hành:** Docker; CI chạy lint, type-check và test; staging/production tách biệt; deploy có kiểm soát, migration, health check, sao lưu/khôi phục, giám sát và rollback.
+
+### Những quyết định cần chốt sớm
+
+- Ma trận quyền theo vai trò và phạm vi dữ liệu.
+- Máy trạng thái dự án/đăng ký và ai được chuyển trạng thái nào.
+- Quy tắc lưu trữ, thời hạn giữ và xóa dữ liệu cá nhân.
+- Cách xử lý tài liệu tải lên và thông tin doanh nghiệp.
+- Chính sách tiền thật, tạm ứng, hoàn trả, làm tròn chia quỹ, phê duyệt và đối soát.
+- Hành vi ứng dụng Flutter, nền tảng phát hành và các chức năng đồng nhất với web.
+- Nhà cung cấp production, tên miền/HTTPS, sao lưu/khôi phục, monitoring/logging, tài khoản quản trị và người chịu trách nhiệm trực.
+
+Không lưu thông tin thẻ hoặc bí mật thanh toán của người dùng nếu không cần thiết. Mọi tích hợp tài chính phải dùng tài liệu chính thức, sandbox và xác nhận chính sách trước khi production.
+
+## 10. Tài liệu đồ án: tạo cùng quá trình phát triển
+
+Yêu cầu có URD, SRS, SAD, DDD, tài liệu triển khai, kiểm thử, cài đặt, mã nguồn và gói triển khai. Không nên đợi đến cuối kỳ mới viết. Gắn tài liệu với quyết định và sản phẩm từng sprint:
+
+- **D1–D4:** rà soát URD, glossary, actor/use case, baseline yêu cầu đầy đủ, acceptance criteria và traceability matrix.
+- **Sprint 1:** SRS, kiến trúc tổng thể/SAD, sơ đồ triển khai, mô hình dữ liệu và quyết định kỹ thuật.
+- **Các sprint tính năng:** cập nhật DDD/API, sơ đồ trạng thái, quyết định kiến trúc và tài liệu nguồn liên quan.
+- **Mỗi sprint:** test plan/case, kết quả kiểm thử và ghi chú thay đổi.
+- **Trước bàn giao:** test report/UAT, hướng dẫn cài đặt và vận hành, cấu hình môi trường, triển khai, tài liệu tích hợp, chính sách backup/restore, danh sách giới hạn được khách hàng chấp thuận và gói bàn giao.
+
+Dùng UML khi giúp giải thích yêu cầu/thiết kế: use case, activity/sequence cho luồng quan trọng, class/domain model và deployment diagram. Không cần vẽ mọi sơ đồ có thể có; sơ đồ phải khớp với hệ thống thực tế.
+
+## 11. Rủi ro chính và cách giảm thiểu
+
+| Rủi ro | Tác động | Cách giảm thiểu |
+|---|---|---|
+| Yêu cầu rộng hơn nguồn lực và 40 ngày | Không hoàn thành/không thể nghiệm thu toàn bộ | Đánh giá effort/năng lực ở D4; tăng nguồn lực hoặc khách hàng phê duyệt đổi hạn/phạm vi; không hạ chuẩn ngầm |
+| Quy trình tiền và tỷ lệ 70/20/10 chưa rõ về vận hành/pháp lý | Sai lệch tài chính, mất niềm tin, trách nhiệm không rõ | Chốt chính sách, người phê duyệt, đối soát, hoàn tiền và audit trước triển khai; dùng sandbox cho kiểm thử |
+| Quyền truy cập chỉ được kiểm tra ở giao diện | Người dùng có thể gọi API trái quyền, lộ dữ liệu | Authorization server-side, kiểm thử âm tính theo từng vai trò, giới hạn phạm vi dữ liệu |
+| Không có người quyết định nghiệp vụ phản hồi | Story bị chặn hoặc nhóm tự suy đoán sai | Chỉ định Product Owner; lưu câu hỏi mở và thời hạn quyết định; dùng phương án đơn giản có thể đảo ngược khi phù hợp |
+| Tích hợp dịch vụ/ứng dụng di động không sẵn sàng | Chặn luồng build hoặc nghiệm thu production | Lấy tài khoản, keys, SDK, quy trình phát hành và sandbox ngay D1–D2; làm spike tích hợp trong tuần đầu |
+| Viết tài liệu dồn cuối kỳ | Tài liệu lệch khỏi phần mềm, thiếu bằng chứng kiểm thử | Cập nhật tài liệu trực tiếp theo sprint và gắn với story hoàn thành |
+| Phụ thuộc một thành viên hoặc merge muộn | Tắc nghẽn và lỗi tích hợp cuối kỳ | Code review sớm, chia sẻ kiến thức, tích hợp thường xuyên, CI và demo định kỳ |
+| Chưa có domain/quyền truy cập production hoặc người vận hành | Không thể phát hành thật đúng ngày bàn giao hoặc không ai xử lý sự cố | Xác nhận owner, hạ tầng, quyền và billing trong D1–D2; deploy staging sớm; production readiness là gate bắt buộc từ đầu |
+
+## 12. Việc cần hoàn tất trong 4 ngày đầu
+
+1. Chỉ định Product Owner, người phê duyệt nghiệp vụ, người phụ trách production và người tiếp nhận vận hành sau bàn giao.
+2. Xác nhận domain, nhà cung cấp hạ tầng, tài khoản/billing, quyền triển khai, secrets, PayOS/Cloudinary credentials, môi trường mobile và ngân sách; kiểm tra nhóm thực sự truy cập được.
+3. Phân tích đầy đủ file yêu cầu với khách hàng; ghi mỗi mục thành requirement ID, actor, quy tắc, ưu tiên theo release, acceptance criteria và người ký nghiệm thu.
+4. Làm rõ ngay chính sách thanh toán/tạm ứng, các vai trò, luồng mentor/leader, mẫu Excel, mobile platforms và định nghĩa NFR.
+5. Đánh giá effort toàn bộ scope với nhân lực thực có. Nếu không khớp 40 ngày, trình khách hàng phương án tăng nguồn lực hoặc thay đổi deadline/phạm vi bằng văn bản.
+6. Chốt baseline và traceability matrix; tạo backlog sprint theo phụ thuộc; thiết kế kiến trúc triển khai; không tự loại hạng mục nào trong file yêu cầu.
+7. Tạo repo, CI và khung ứng dụng; triển khai bản khung lên staging, thử các tích hợp rủi ro cao và xác nhận đường phát hành.
+8. Nếu đến cuối D2 chưa có quyền truy cập production, nhà cung cấp/dịch vụ, người phê duyệt hoặc credentials thiết yếu, báo blocker cấp dự án và xin quyết định ngay.
+
+## 13. Kết luận
+
+Theo yêu cầu đã làm rõ, **ngày 40 là hạn bàn giao sản phẩm đầy đủ theo baseline khách hàng chấp thuận, chạy trên production và qua nghiệm thu**. MVP chỉ là phiên bản trung gian để kiểm chứng sớm; không được coi MVP là hoàn thành đồ án hay dùng nó để loại các yêu cầu về mentor, quản trị, tài chính, mobile, tích hợp và NFR.
+
+Phạm vi hiện tại rộng và nguồn lực là hai sinh viên vibecode, nên full scope/D40 vẫn là mục tiêu rủi ro cao, không phải kết quả được đảm bảo bởi AI. Nhóm giữ baseline đã chọn, đo giờ thực và báo sớm blockers; cần PO phản hồi nhanh và mentor/reviewer hỗ trợ các phần tài chính, bảo mật, mobile và production. Không hứa đạt NFR nếu chưa có ngưỡng đo và kết quả kiểm thử; không đưa thanh toán production vào vận hành khi chưa có quy trình, phê duyệt và kiểm soát phù hợp.
+
+**Nguyên tắc điều hành:** MVP giúp kiểm chứng sớm nhưng không thay thế cam kết cuối; mọi yêu cầu trong baseline phải có bằng chứng nghiệm thu. Ưu tiên luồng đầu-cuối, tích hợp liên tục, kiểm chứng nghiệp vụ và quyền truy cập; nếu lịch không khả thi thì báo cấp có thẩm quyền sớm để điều chỉnh nguồn lực/hạn/phạm vi bằng thỏa thuận với khách hàng, không hạ tiêu chí một cách ngầm định.
+
+
+===== FILE: packages/shared-types/package.json =====
+
+{
+  "name": "@labodc/shared-types",
+  "version": "1.0.0",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}
+
+===== FILE: packages/shared-types/src/index.ts =====
+
+export enum UserRole {
+  SYSTEM_ADMIN = 'SYSTEM_ADMIN',
+  LAB_ADMIN = 'LAB_ADMIN',
+  ENTERPRISE = 'ENTERPRISE',
+  MENTOR = 'MENTOR',
+  TALENT_LEADER = 'TALENT_LEADER',
+  TALENT = 'TALENT',
+}
+
+export enum UserStatus {
+  ACTIVE = 'ACTIVE',
+  LOCKED = 'LOCKED',
+  PENDING = 'PENDING',
+}
+
+export enum ProjectStatus {
+  DRAFT = 'DRAFT',
+  SUBMITTED = 'SUBMITTED',
+  CHANGES_REQUESTED = 'CHANGES_REQUESTED',
+  REJECTED = 'REJECTED',
+  APPROVED = 'APPROVED',
+  PUBLISHED = 'PUBLISHED',
+  UNPUBLISHED = 'UNPUBLISHED',
+  RECRUITMENT_CLOSED = 'RECRUITMENT_CLOSED',
+  IN_PROGRESS = 'IN_PROGRESS',
+  COMPLETED = 'COMPLETED',
+  CANCELLED = 'CANCELLED',
+}
+
+export enum ProposalRejectionReasonCode {
+  MISSING_SCOPE = 'MISSING_SCOPE',
+  BUDGET_MISMATCH = 'BUDGET_MISMATCH',
+  TECH_STACK_UNSUPPORTED = 'TECH_STACK_UNSUPPORTED',
+  UNVERIFIED_ENTERPRISE = 'UNVERIFIED_ENTERPRISE',
+  OTHER = 'OTHER',
+}
+
+export interface JwtPayload {
+  sub: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+}
+
+export interface AuthUserDto {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  status: UserStatus;
+}
+
+export interface AuthTokensResponse {
+  accessToken: string;
+  refreshToken: string;
+  user: AuthUserDto;
+}
+
+export interface PublicProjectSummaryDto {
+  id: string;
+  code: string;
+  enterpriseId: string | null;
+  companyName: string;
+  title: string;
+  summary: string;
+  requiredSkills: string[];
+  minTeamSize: number;
+  maxTeamSize: number;
+  durationWeeks: number;
+  budgetAmount: number;
+  requiresInterview: boolean;
+  status: ProjectStatus;
+  registrationOpenAt?: string | null;
+  registrationCloseAt?: string | null;
+  publishedAt?: string | null;
+}
+
+export interface PublicProjectDetailDto extends PublicProjectSummaryDto {
+  description: string;
+  deliverables: string;
+}
+
+
+===== FILE: apps/api/package.json =====
+
+{
+  "name": "@labodc/api",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start:dev": "ts-node src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --config ./jest.config.js",
+    "test:e2e": "jest --config ./jest.config.js"
+  },
+  "dependencies": {
+    "@labodc/shared-types": "1.0.0",
+    "@nestjs/common": "^10.3.8",
+    "@nestjs/core": "^10.3.8",
+    "@nestjs/jwt": "^10.2.0",
+    "@nestjs/platform-express": "^10.3.8",
+    "cloudinary": "^2.11.0",
+    "bcryptjs": "^2.4.3",
+    "pg": "^8.11.5",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "^10.3.8",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.12.12",
+    "@types/pg": "^8.11.6",
+    "@types/supertest": "^6.0.2",
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0",
+    "ts-jest": "^29.1.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  }
+}
+
+===== FILE: apps/api/jest.config.js =====
+
+module.exports = {
+  moduleFileExtensions: ['js', 'json', 'ts'],
+  rootDir: '.',
+  testRegex: '.*\\.(spec|e2e-spec)\\.ts$',
+  transform: {
+    '^.+\\.(t|j)s$': 'ts-jest',
+  },
+  moduleNameMapper: {
+    '^@labodc/shared-types$': '<rootDir>/../../packages/shared-types/src/index.ts',
+  },
+  testEnvironment: 'node',
+};
+
+===== FILE: apps/web/package.json =====
+
+{
+  "name": "@labodc/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@labodc/shared-types": "1.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.23.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.31",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.11"
+  }
+}
+
+
+===== FILE: apps/mobile/pubspec.yaml =====
+
+name: labodc_mobile
+description: LabOdc Talent mobile client
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^9.2.4
+  file_picker: ^8.0.7
+  http: ^1.2.2
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+
+===== FILE: apps/mobile/README.md =====
+
+# LabOdc Flutter client
+
+The mobile client implements Talent login/session, profile, public project
+discovery, applications, and assigned team work/report flows. It uses the
+existing REST endpoints and response contracts shared with the web client.
+
+## Requirements
+
+- Flutter SDK with Dart 3.3 or later.
+- Android emulator/device for Android runs. The repository checkout does not include generated Android runner files yet.
+- API reachable over HTTPS, or a development API URL reachable from the emulator/device.
+
+## Bootstrap and run
+
+From `apps/mobile`:
+
+```powershell
+flutter create --platforms=android --no-pub .
+flutter pub get
+flutter analyze
+flutter test
+flutter run --dart-define=API_BASE_URL=https://your-api-host/api/v1
+```
+
+For Android Emulator with the API on the host machine, use
+`--dart-define=API_BASE_URL=http://10.0.2.2:3000/api/v1`. Do not enable general
+cleartext traffic in a release build; configure any local-development exception
+only in the Android debug manifest/network security configuration. In the
+generated Android manifest, set `android:allowBackup="false"` so encrypted
+secure-storage values are not restored without their device-bound key.
+
+## Session handling
+
+Access token, refresh token and the minimal account display record are stored
+with `flutter_secure_storage`; the app never stores the password. On startup it
+validates the access token with `GET /auth/me` before restoring the session.
+The API currently has no refresh-token endpoint, so an expired access token
+clears the local session and requires the user to sign in again. Production
+logout/session revocation behavior must be verified with the API owner.
+
+## Implemented API contract
+
+- `POST /auth/login`
+- `GET /auth/me`, `POST /auth/logout`
+- `GET /talent/me/profile`, `PUT /talent/me/profile`
+- `GET /talent/me/files`
+- `GET /talent/discovery/projects` and `GET /talent/discovery/projects/:projectId`
+- `POST /projects/:projectId/applications`
+- `GET /talent/me/applications`, `POST /applications/:applicationId/withdraw`
+- `GET /talent/me/team`, `GET /talent/me/tasks`
+- `POST /talent/tasks/:taskId/start`
+- `POST /talent/tasks/:taskId/submissions`
+- `GET /talent/me/reports`, `POST /talent/me/reports`
+- `POST /reports/:reportId/submit`
+- `GET /talent/me/evaluations`
+- `POST /talent/evaluations/:evaluationId/acknowledge`
+- `POST /talent/evaluations/:evaluationId/feedback`
+- `POST /files/upload-intents`, `POST /files/:fileId/complete`
+- `GET /tasks/:taskId/files`, `GET /reports/:reportId/files`
+- `GET /files/:fileId/download`
+
+Project discovery accepts `keyword`, `skill`, `page`, and `pageSize`; the API
+returns only published projects whose recruitment window is open. The API
+limits `pageSize` to 50.
+
+Application submission is protected against repeated taps in the UI and uses
+the server's active-application conflict response as the source of truth. If a
+network timeout leaves the outcome uncertain, the app asks the Talent to check
+the application list before trying again; it does not silently repeat a
+potentially completed write.
+
+The work screen shows the Talent's team/project, tasks, and team reports.
+Task start/submission follows the API state machine, and report creation and
+submission controls are shown only to the current team leader. Server-side
+authorization and validation remain authoritative.
+
+Task/report attachments use the existing private Cloudinary flow: the app
+requests a signed upload intent from the API, uploads the selected PDF/DOCX/
+XLSX/CSV directly to the HTTPS Cloudinary endpoint, then asks the API to verify
+and complete the upload. Download URLs are issued by the API for the
+authenticated user and opened externally; the client does not persist or
+publish Cloudinary URLs. The API's 20 MiB limit is also enforced before upload.
+
+Profile documents use the same signed, private upload flow. Avatar files accept
+PNG/JPEG up to 5 MiB, and portfolio files accept PDF/PNG/JPEG up to 10 MiB.
+The profile must be saved before uploading; completed files are listed from
+`GET /talent/me/files`, and downloads use short-lived URLs issued by the API.
+
+The evaluation screen displays only finalized Mentor evaluations belonging to
+the signed-in Talent. Talent may acknowledge receipt once (retries are
+idempotent) and submit one optional 3–2000 character response; only the
+evaluated Talent and assigned Mentor can see that response.
+

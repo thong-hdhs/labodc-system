@@ -41,7 +41,7 @@ interface ChangeRequestItem {
 }
 
 export const EnterpriseProposalPage: React.FC = () => {
-  const { user, accessToken, logout } = useAuth();
+  const { user, accessToken } = useAuth();
   const [proposals, setProposals] = useState<ProposalItem[]>([]);
   const [changeRequests, setChangeRequests] = useState<ChangeRequestItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -291,21 +291,7 @@ export const EnterpriseProposalPage: React.FC = () => {
           alignItems: 'center',
         }}
       >
-        <h1>
-          Quản lý Đề xuất Dự án & Yêu cầu Đổi phạm vi / Hủy (REQ-ENT-02 &
-          REQ-ENT-03)
-        </h1>
-        <div style={{ display: 'flex', gap: 12 }}>
-          <Link to="/enterprise" style={{ padding: '6px 12px' }}>
-            Hồ sơ Pháp nhân
-          </Link>
-          <Link to="/finance/payos-spike" style={{ padding: '6px 12px' }}>
-            Thanh toán PayOS
-          </Link>
-          <button onClick={logout} style={{ padding: '6px 12px' }}>
-            Đăng xuất ({user?.email})
-          </button>
-        </div>
+        <h1>Quản lý đề xuất dự án</h1>
       </div>
 
       {statusMsg && (

@@ -107,7 +107,7 @@ export const FinalProjectCompletionD22Panel: React.FC = () => {
       }}
     >
       <h3>
-        Tổng Nghiệm thu Cuối khóa 22 Ngày & Lưu trữ Hồ sơ Bàn giao (Gate D22)
+        Nghiệm thu cuối khóa & lưu trữ bàn giao
       </h3>
       {message && <p style={{ color: '#15803d', fontWeight: 600 }}>{message}</p>}
       {error && <p style={{ color: '#b91c1c', fontWeight: 600 }}>{error}</p>}

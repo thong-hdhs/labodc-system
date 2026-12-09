@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
 import { FileAttachmentsPanel } from '../files/FileAttachmentsPanel';
 
@@ -77,7 +76,7 @@ async function requestJson<T>(
 }
 
 export const TalentTeamTasksPage: React.FC = () => {
-  const { accessToken, logout, user } = useAuth();
+  const { accessToken, user } = useAuth();
   const [team, setTeam] = useState<TeamView | null>(null);
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -100,11 +99,10 @@ export const TalentTeamTasksPage: React.FC = () => {
       setTasks(myTasks);
       setError('');
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : 'Không thể tải Team và công việc.',
-      );
+      const message = loadError instanceof Error ? loadError.message : '';
+      if (!message.includes('404') && !message.toLowerCase().includes('chưa thuộc team')) {
+        setError('Không thể tải dữ liệu Team và công việc lúc này. Vui lòng kiểm tra kết nối dịch vụ hoặc thử lại.');
+      }
     } finally {
       setLoading(false);
     }
@@ -141,17 +139,18 @@ export const TalentTeamTasksPage: React.FC = () => {
     <main className="talent-workspace">
       <header>
         <h1>Team và công việc của tôi</h1>
-        <nav>
-          <Link to="/talent">Hồ sơ</Link>{' '}
-          <Link to="/talent/projects">Dự án</Link>{' '}
-          <Link to="/talent/applications">Đơn ứng tuyển</Link>{' '}
-          <Link to="/talent/reports">Báo cáo & đánh giá</Link>{' '}
-          <button onClick={logout}>Đăng xuất</button>
-        </nav>
       </header>
       {loading && <p>Đang tải dữ liệu...</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <div className="alert alert-error" role="alert"><strong>{error}</strong><button type="button" className="alert-retry" onClick={() => void load()}>Thử lại</button></div>}
       {notice && <p role="status">{notice}</p>}
+      {!loading && !team && !error && (
+        <div className="empty-state">
+          <span className="empty-state-icon" aria-hidden="true">◎</span>
+          <h2>Bạn chưa tham gia nhóm dự án nào</h2>
+          <p>Khám phá các dự án đang tuyển để tìm Team phù hợp và bắt đầu quá trình thực hành.</p>
+          <a className="button button-primary" href="/talent/projects">Khám phá dự án</a>
+        </div>
+      )}
       {team && (
         <section>
           <h2>{team.project.code} — {team.project.title}</h2>
@@ -373,7 +372,7 @@ export const TalentTeamTasksPage: React.FC = () => {
         </section>
       )}
       <style>{`
-        .talent-workspace{max-width:900px;margin:32px auto;padding:0 20px;font-family:Arial,sans-serif}
+        .talent-workspace{max-width:900px;margin:32px auto;padding:0 20px}
         .talent-workspace header{display:flex;align-items:center;justify-content:space-between}
         .talent-workspace section,.talent-workspace article{border:1px solid #d1d5db;border-radius:8px;padding:16px;margin:16px 0}
         .talent-workspace .milestone{margin:12px 0;padding:12px;background:#f9fafb}

@@ -159,7 +159,7 @@ export const SystemGovernancePanel: React.FC = () => {
       }}
     >
       <h2>
-        Quản trị Cấu hình Vận hành, Khóa/Mở Tài khoản & Kiểm toán Liên thông Sprint 2 (Ngày D14 — REQ-SYS-01)
+        Quản trị vận hành & khóa tài khoản
       </h2>
 
       {statusMsg && (

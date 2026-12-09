@@ -53,7 +53,7 @@ interface MentorInvitation {
 }
 
 export const MentorApplicationsPage: React.FC = () => {
-  const { accessToken, logout, user } = useAuth();
+  const { accessToken, user } = useAuth();
   const [applications, setApplications] = useState<MentorApplication[]>([]);
   const [invitations, setInvitations] = useState<MentorInvitation[]>([]);
   const [interviewOutcomes, setInterviewOutcomes] = useState<
@@ -201,7 +201,6 @@ export const MentorApplicationsPage: React.FC = () => {
           <p>Mentor: {user?.fullName ?? user?.email}</p>
         </div>
         <div className="mentor-applications-actions">
-          <Link to="/mentor/teams">Team và công việc</Link>
           <button
             type="button"
             onClick={() => {
@@ -211,9 +210,6 @@ export const MentorApplicationsPage: React.FC = () => {
             disabled={loading}
           >
             Làm mới
-          </button>
-          <button type="button" onClick={logout}>
-            Đăng xuất
           </button>
         </div>
       </header>

@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
 
 interface PayosOrderItem {
@@ -84,8 +83,19 @@ interface GlobalReconciliationSummary {
   invariantHold: boolean;
 }
 
+const friendlyApiError = (message: string): string => {
+  const normalized = message.replace(/^\d{3}:\s*/, '').trim();
+  if (/internal server error/i.test(normalized)) {
+    return 'Không thể xử lý yêu cầu trên máy chủ lúc này. Vui lòng thử lại sau.';
+  }
+  if (/fetch|network|failed/i.test(normalized)) {
+    return 'Không thể kết nối dịch vụ. Vui lòng kiểm tra kết nối hoặc thử lại.';
+  }
+  return normalized || 'Không thể xử lý yêu cầu lúc này. Vui lòng thử lại.';
+};
+
 export const PayosSandboxSpikePage: React.FC = () => {
-  const { user, accessToken, logout } = useAuth();
+  const { accessToken } = useAuth();
   const [orders, setOrders] = useState<PayosOrderItem[]>([]);
   const [projectId, setProjectId] = useState('proj-1');
   const [milestoneName, setMilestoneName] = useState('Đợt 1 - Khởi động dự án');
@@ -434,21 +444,10 @@ export const PayosSandboxSpikePage: React.FC = () => {
   };
 
   return (
-    <div style={{ maxWidth: 920, margin: '32px auto', padding: 24 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h1>PayOS Sandbox & Webhook HMAC Spike (Ngày D9 — REQ-FIN-01/02)</h1>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <Link to="/lab-admin" style={{ padding: '6px 12px' }}>
-            Lab Admin
-          </Link>
-          <Link to="/enterprise/proposals" style={{ padding: '6px 12px' }}>
-            Đề xuất DN
-          </Link>
-          <button onClick={logout} style={{ padding: '6px 12px' }}>
-            Đăng xuất ({user?.email})
-          </button>
-        </div>
-      </div>
+    <div className="finance-page">
+      <header className="page-header">
+        <div><p className="eyebrow">Thanh toán ký quỹ</p><h1>Thanh toán PayOS Sandbox</h1></div>
+      </header>
 
       {statusMsg && (
         <div style={{ padding: 10, background: '#dcfce7', color: '#166534', marginBottom: 12 }}>
@@ -456,26 +455,14 @@ export const PayosSandboxSpikePage: React.FC = () => {
         </div>
       )}
       {errorMsg && (
-        <div style={{ padding: 10, background: '#fee2e2', color: '#991b1b', marginBottom: 12 }}>
-          {errorMsg}
-        </div>
+        <div className="alert alert-error" role="alert"><strong>{friendlyApiError(errorMsg)}</strong></div>
       )}
 
-      <form
-        onSubmit={handleCreateOrder}
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 2fr 1fr auto',
-          gap: 12,
-          alignItems: 'end',
-          padding: 16,
-          border: '1px solid #cbd5e1',
-          borderRadius: 8,
-          marginBottom: 24,
-        }}
-      >
-        <label>
-          Mã Dự án (Project ID)
+      <form className="section-card form-card" onSubmit={handleCreateOrder}>
+        <div className="section-card-header"><h2>Tạo lệnh thanh toán</h2></div>
+        <div className="form-grid">
+        <label className="form-field">
+          Mã dự án
           <input
             type="text"
             required
@@ -484,8 +471,8 @@ export const PayosSandboxSpikePage: React.FC = () => {
             style={{ width: '100%', padding: 8, marginTop: 4 }}
           />
         </label>
-        <label>
-          Đợt thanh toán (Milestone)
+        <label className="form-field">
+          Tên cột mốc
           <input
             type="text"
             required
@@ -494,8 +481,8 @@ export const PayosSandboxSpikePage: React.FC = () => {
             style={{ width: '100%', padding: 8, marginTop: 4 }}
           />
         </label>
-        <label>
-          Số tiền (VNĐ)
+        <label className="form-field">
+          Số tiền
           <input
             type="number"
             min={10000}
@@ -506,9 +493,8 @@ export const PayosSandboxSpikePage: React.FC = () => {
             style={{ width: '100%', padding: 8, marginTop: 4 }}
           />
         </label>
-        <button type="submit" style={{ padding: '10px 16px', fontWeight: 600 }}>
-          Tạo Lệnh PayOS Sandbox
-        </button>
+        </div>
+        <div className="action-bar"><button className="button-primary" type="submit">Tạo lệnh PayOS Sandbox</button></div>
       </form>
 
       <h3>Danh sách Đơn hàng PayOS Sandbox ({orders.length})</h3>
@@ -553,76 +539,65 @@ export const PayosSandboxSpikePage: React.FC = () => {
 
       <hr style={{ margin: '32px 0', borderColor: '#cbd5e1' }} />
 
-      <h2>
-        Quản lý Cột mốc Ký quỹ, Nghiệm thu & Sổ cái Phân bổ 70/20/10 (Ngày D12 & D13 — REQ-FIN-01/02/03)
-      </h2>
+      <h2>Quản lý cột mốc ký quỹ & sổ cái 70/20/10</h2>
 
       <form
         onSubmit={handleCreateMilestone}
-        style={{
-          display: 'grid',
-          gap: 12,
-          padding: 16,
-          border: '1px solid #cbd5e1',
-          borderRadius: 8,
-          marginBottom: 20,
-          background: '#f8fafc',
-        }}
+        className="section-card form-card"
       >
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr auto', gap: 12 }}>
-          <label>
-            Mô tả tiêu chí nghiệm thu cột mốc
+        <div className="section-card-header"><h3>Thông tin bàn giao</h3></div>
+        <div className="form-grid">
+          <label className="form-field">
+            Tiêu chí nghiệm thu
             <input
               type="text"
               required
               value={milestoneDesc}
               onChange={(e) => setMilestoneDesc(e.target.value)}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
+              style={{ width: '100%', boxSizing: 'border-box', height: 44, minHeight: 44, marginTop: 0 }}
             />
           </label>
-          <label>
-            URL gói bàn giao (dùng khi nộp Deliverable)
+          <label className="form-field">
+            URL gói bàn giao
             <input
               type="text"
               value={deliverableUrl}
               onChange={(e) => setDeliverableUrl(e.target.value)}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
+              style={{ width: '100%', boxSizing: 'border-box', height: 44, minHeight: 44, marginTop: 0 }}
+            />
+            <span className="field-helper">Dùng khi nộp sản phẩm bàn giao</span>
+          </label>
+          <label className="form-field form-field-full">
+            Ghi chú bàn giao sản phẩm
+            <input
+              type="text"
+              value={deliverableNote}
+              onChange={(e) => setDeliverableNote(e.target.value)}
             />
           </label>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'end' }}>
-            <button type="submit" style={{ padding: '10px 14px', fontWeight: 600 }}>
-              Tạo Cột mốc Ký quỹ (D12)
-            </button>
+          <label className="form-field form-field-full">
+            Ghi chú yêu cầu sửa hoặc hoàn trả
+            <input
+              type="text"
+              value={revisionOrRefundNote}
+              onChange={(e) => setRevisionOrRefundNote(e.target.value)}
+            />
+            <span className="field-helper">Tối thiểu 10 ký tự</span>
+          </label>
+        </div>
+        <div className="action-bar">
+            <button className="button-primary" type="submit">Tạo cột mốc ký quỹ</button>
             <button
               type="button"
               onClick={() => {
                 loadProjectLedger(projectId);
                 loadGlobalReconciliation();
               }}
-              style={{ padding: '10px 14px' }}
+              className="button-secondary"
             >
-              Tải Sổ cái Dự án
+              Tải sổ cái dự án
             </button>
-          </div>
         </div>
-        <label>
-          Ghi chú bàn giao sản phẩm (Deliverable Note)
-          <input
-            type="text"
-            value={deliverableNote}
-            onChange={(e) => setDeliverableNote(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-        <label>
-          Ghi chú Yêu cầu sửa lại bàn giao / Lý do Hoàn trả ký quỹ (D13 - Tối thiểu 10 ký tự)
-          <input
-            type="text"
-            value={revisionOrRefundNote}
-            onChange={(e) => setRevisionOrRefundNote(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
       </form>
 
       {ledgerData && (

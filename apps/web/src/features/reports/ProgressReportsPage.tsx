@@ -187,7 +187,7 @@ async function apiRequest<T>(
 }
 
 export const ProgressReportsPage: React.FC = () => {
-  const { accessToken, user, logout } = useAuth();
+  const { accessToken, user } = useAuth();
   const [projects, setProjects] = useState<ProjectTeamView[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [reports, setReports] = useState<ProgressReport[]>([]);
@@ -651,15 +651,10 @@ export const ProgressReportsPage: React.FC = () => {
 
   return (
     <main style={{ maxWidth: 1100, margin: '0 auto', padding: 24 }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between' }}>
+      <header className="page-header">
         <div>
-          <Link to={isMentor ? '/mentor/teams' : isLabAdmin ? '/lab-admin' : '/talent/team'}>
-            Quay lại
-          </Link>
           <h1>Báo cáo, đánh giá và đóng góp</h1>
-          <p>Đăng nhập: {user?.email}</p>
         </div>
-        <button onClick={logout}>Đăng xuất</button>
       </header>
 
       {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}

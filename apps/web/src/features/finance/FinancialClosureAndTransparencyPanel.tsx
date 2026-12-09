@@ -96,7 +96,7 @@ export const FinancialClosureAndTransparencyPanel: React.FC<{
       }}
     >
       <h2>
-        Hồ sơ Đóng Dự án, Phân xử Khiếu nại & Minh bạch Quỹ Lab 10% (Ngày D18 — REQ-FIN-03 / REQ-LAB-02)
+        Hồ sơ đóng dự án & minh bạch quỹ Lab
       </h2>
 
       {statusMsg && (

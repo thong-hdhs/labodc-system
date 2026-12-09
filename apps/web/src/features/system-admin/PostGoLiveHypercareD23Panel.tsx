@@ -133,7 +133,7 @@ export const PostGoLiveHypercareD23Panel: React.FC = () => {
       }}
     >
       <h3>
-        Vận hành Hypercare Sau Go-Live, Diễn tập DR Sổ cái & Nghiệm thu Bảo vệ Đồ án (Gate D23)
+        Vận hành sau triển khai & kiểm tra khả năng khôi phục
       </h3>
       {message && <p style={{ color: '#15803d', fontWeight: 600 }}>{message}</p>}
       {error && <p style={{ color: '#b91c1c', fontWeight: 600 }}>{error}</p>}

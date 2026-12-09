@@ -51,7 +51,7 @@ interface AuditLogItem {
 }
 
 export const SystemAdminDashboardPage: React.FC = () => {
-  const { user, accessToken, logout } = useAuth();
+  const { user, accessToken } = useAuth();
   const [summary, setSummary] = useState<GateSummaryResponse | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -102,26 +102,15 @@ export const SystemAdminDashboardPage: React.FC = () => {
         }}
       >
         <div>
-          <h1 style={{ margin: 0 }}>
-            System Admin & Cổng Nghiệm thu MVP Gate D10 (Sprint 1)
-          </h1>
+          <h1 style={{ margin: 0 }}>Tổng quan quản trị hệ thống</h1>
           <p style={{ margin: '4px 0 0', color: '#475569' }}>
             Giám sát Health Check, Vòng đời Dự án Doanh nghiệp, PayOS Sandbox &
             Audit Logs
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <Link to="/lab-admin" style={{ padding: '6px 12px' }}>
-            Hàng đợi Lab Admin
-          </Link>
-          <Link to="/finance/payos-spike" style={{ padding: '6px 12px' }}>
-            PayOS Sandbox Spike
-          </Link>
           <button onClick={loadDashboard} style={{ padding: '6px 12px' }}>
             Làm mới
-          </button>
-          <button onClick={logout} style={{ padding: '6px 12px' }}>
-            Đăng xuất ({user?.email})
           </button>
         </div>
       </div>

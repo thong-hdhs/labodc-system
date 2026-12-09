@@ -105,7 +105,7 @@ export const ProjectSettlementPanel: React.FC<{ defaultProjectId?: string }> = (
       }}
     >
       <h2>
-        Báo cáo Tiến độ Thực thi & Biên bản Quyết toán Dự án 70/20/10 (Ngày D15 — REQ-LAB-02 / REQ-FIN-03)
+        Tiến độ thực thi & quyết toán dự án 70/20/10
       </h2>
 
       {statusMsg && (

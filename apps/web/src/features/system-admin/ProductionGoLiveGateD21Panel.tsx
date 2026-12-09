@@ -143,7 +143,7 @@ export const ProductionGoLiveGateD21Panel: React.FC = () => {
       }}
     >
       <h3>
-        Kiểm định Hợp đồng Mobile Companion, Smoke Test & Đóng Cổng Gate D21
+        Kiểm định phát hành & kết nối Mobile Companion
       </h3>
       {message && <p style={{ color: '#15803d', fontWeight: 600 }}>{message}</p>}
       {error && <p style={{ color: '#b91c1c', fontWeight: 600 }}>{error}</p>}

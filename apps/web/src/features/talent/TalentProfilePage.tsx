@@ -1,5 +1,4 @@
 import React, { FormEvent, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
 import { FileAttachmentsPanel } from '../files/FileAttachmentsPanel';
 
@@ -78,7 +77,7 @@ export const TalentProfilePage: React.FC = () => {
           });
         }
       } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : 'Không thể tải hồ sơ.');
+        setError('Không thể tải dữ liệu hồ sơ từ máy chủ lúc này. Vui lòng kiểm tra kết nối dịch vụ hoặc thử lại.');
       } finally {
         setLoading(false);
       }
@@ -122,59 +121,44 @@ export const TalentProfilePage: React.FC = () => {
   if (loading) return <main><p role="status">Đang tải hồ sơ...</p></main>;
 
   return (
-    <main>
-      <h1>Hồ sơ Talent</h1>
-      <nav>
-        <Link to="/talent/projects">Khám phá dự án</Link>{' | '}
-        <Link to="/talent/applications">Đơn ứng tuyển của tôi</Link>{' | '}
-        <Link to="/talent/team">Team và công việc</Link>
-      </nav>
+    <main className="talent-profile-page">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Hồ sơ năng lực</p>
+          <h1>Hồ sơ Talent</h1>
+        </div>
+      </header>
       <p>Email tài khoản: {user?.email}</p>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      <form onSubmit={saveProfile}>
-        <label>
-          Mã sinh viên *
-          <input required maxLength={64} value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })} />
-        </label>
-        <label>
-          Họ và tên *
-          <input required maxLength={160} value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} />
-        </label>
-        <label>
-          Khoa
-          <input maxLength={160} value={form.faculty} onChange={(event) => setForm({ ...form, faculty: event.target.value })} />
-        </label>
-        <label>
-          Ngành học
-          <input maxLength={160} value={form.major} onChange={(event) => setForm({ ...form, major: event.target.value })} />
-        </label>
-        <label>
-          Khóa / năm học
-          <input maxLength={80} value={form.cohort} onChange={(event) => setForm({ ...form, cohort: event.target.value })} />
-        </label>
-        <label>
-          Giới thiệu
-          <textarea maxLength={2000} value={form.bio} onChange={(event) => setForm({ ...form, bio: event.target.value })} />
-        </label>
-        <label>
-          Kỹ năng (phân cách bằng dấu phẩy)
-          <input value={form.skills} onChange={(event) => setForm({ ...form, skills: event.target.value })} />
-        </label>
-        <label>
-          Chứng chỉ (phân cách bằng dấu phẩy)
-          <input value={form.certifications} onChange={(event) => setForm({ ...form, certifications: event.target.value })} />
-        </label>
-        <button type="submit" disabled={saving}>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</button>
+      <form className="profile-form" onSubmit={saveProfile}>
+        <section className="section-card" aria-labelledby="personal-heading">
+          <div className="section-card-header"><h2 id="personal-heading">Thông tin cá nhân & Học vấn</h2></div>
+          <div className="form-grid">
+            <label className="form-field">Mã sinh viên *<input required maxLength={64} value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })} /></label>
+            <label className="form-field">Họ và tên *<input required maxLength={160} value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} /></label>
+            <label className="form-field">Khoa<input maxLength={160} value={form.faculty} onChange={(event) => setForm({ ...form, faculty: event.target.value })} /></label>
+            <label className="form-field">Ngành học<input maxLength={160} value={form.major} onChange={(event) => setForm({ ...form, major: event.target.value })} /></label>
+            <label className="form-field">Khóa / năm học<input maxLength={80} value={form.cohort} onChange={(event) => setForm({ ...form, cohort: event.target.value })} /></label>
+            <label className="form-field form-field-full">Giới thiệu<textarea maxLength={2000} rows={4} value={form.bio} onChange={(event) => setForm({ ...form, bio: event.target.value })} /></label>
+          </div>
+        </section>
+        <section className="section-card" aria-labelledby="skills-heading">
+          <div className="section-card-header"><h2 id="skills-heading">Kỹ năng & Chứng chỉ</h2></div>
+          <div className="form-grid">
+            <label className="form-field">Kỹ năng<input value={form.skills} onChange={(event) => setForm({ ...form, skills: event.target.value })} /><span className="field-helper">Phân cách bằng dấu phẩy</span></label>
+            <label className="form-field">Chứng chỉ<input value={form.certifications} onChange={(event) => setForm({ ...form, certifications: event.target.value })} /><span className="field-helper">Phân cách bằng dấu phẩy</span></label>
+          </div>
+        </section>
+        <div className="action-bar"><button type="submit" className="button-primary" disabled={saving}>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</button></div>
       </form>
 
-      <section aria-labelledby="avatar-heading">
-        <h2 id="avatar-heading">Ảnh đại diện</h2>
-        <FileAttachmentsPanel category="AVATAR" />
-      </section>
-      <section aria-labelledby="portfolio-heading">
-        <h2 id="portfolio-heading">Portfolio</h2>
-        <FileAttachmentsPanel category="PORTFOLIO" />
+      <section className="section-card" aria-labelledby="files-heading">
+        <div className="section-card-header"><h2 id="files-heading">Ảnh đại diện & Hồ sơ năng lực</h2></div>
+        <div className="form-grid">
+          <section aria-labelledby="avatar-heading"><h3 id="avatar-heading">Ảnh đại diện</h3><FileAttachmentsPanel category="AVATAR" /></section>
+          <section aria-labelledby="portfolio-heading"><h3 id="portfolio-heading">Portfolio</h3><FileAttachmentsPanel category="PORTFOLIO" /></section>
+        </div>
       </section>
     </main>
   );

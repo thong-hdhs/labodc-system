@@ -74,7 +74,7 @@ export const TalentProjectsPage: React.FC = () => {
       setTotalItems(result.pagination.totalItems);
       setSelectedProject(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Không thể tải danh sách dự án.');
+      setError('Không thể tải danh sách dự án lúc này. Vui lòng kiểm tra kết nối dịch vụ hoặc thử lại.');
     } finally {
       setLoading(false);
     }
@@ -131,21 +131,17 @@ export const TalentProjectsPage: React.FC = () => {
 
   return (
     <main className="talent-page">
-      <header>
+      <header className="page-header">
         <h1>Dự án đang tuyển Talent</h1>
-        <nav>
-          <Link to="/talent">Hồ sơ</Link>{' | '}
-          <Link to="/talent/applications">Đơn ứng tuyển của tôi</Link>
-        </nav>
       </header>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      <form onSubmit={search}>
-        <label>
+      <form className="project-filter" onSubmit={search}>
+        <label className="form-field">
           Từ khóa
           <input value={keyword} onChange={(event) => setKeyword(event.target.value)} />
         </label>
-        <label>
+        <label className="form-field">
           Kỹ năng
           <input value={skill} onChange={(event) => setSkill(event.target.value)} />
         </label>
@@ -155,7 +151,12 @@ export const TalentProjectsPage: React.FC = () => {
       {loading ? (
         <p role="status">Đang tải dự án...</p>
       ) : projects.length === 0 ? (
-        <p>Hiện chưa có dự án công khai đang nhận đơn phù hợp.</p>
+        <div className="empty-state" role="status">
+          <span className="empty-state-icon" aria-hidden="true">◎</span>
+          <h2>Chưa có dự án phù hợp</h2>
+          <p>Hiện chưa có dự án công khai đang nhận đơn phù hợp với bộ lọc của bạn.</p>
+          <button type="button" onClick={() => void loadProjects({}, 1)}>Xem tất cả dự án</button>
+        </div>
       ) : (
         <>
           <p role="status">Tìm thấy {totalItems} dự án phù hợp.</p>

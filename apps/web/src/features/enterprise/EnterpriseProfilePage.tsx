@@ -17,7 +17,7 @@ interface EnterpriseProfileForm {
 }
 
 export const EnterpriseProfilePage: React.FC = () => {
-  const { user, accessToken, logout } = useAuth();
+  const { user, accessToken } = useAuth();
   const [form, setForm] = useState<EnterpriseProfileForm>({
     companyName: '',
     taxCode: '',
@@ -99,12 +99,7 @@ export const EnterpriseProfilePage: React.FC = () => {
 
   return (
     <div style={{ maxWidth: 760, margin: '32px auto', padding: 24 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h1>Hồ sơ Pháp nhân Doanh nghiệp (REQ-ENT-01)</h1>
-        <button onClick={logout} style={{ padding: '6px 12px' }}>
-          Đăng xuất
-        </button>
-      </div>
+      <header className="page-header"><div><p className="eyebrow">Hồ sơ pháp nhân</p><h1>Hồ sơ doanh nghiệp</h1></div></header>
 
       <p>
         Tài khoản: <strong>{user?.email}</strong> | Trạng thái xác thực Lab:{' '}

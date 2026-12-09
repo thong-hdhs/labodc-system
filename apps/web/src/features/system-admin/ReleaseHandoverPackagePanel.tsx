@@ -98,7 +98,7 @@ export const ReleaseHandoverPackagePanel: React.FC = () => {
       }}
     >
       <h2>
-        Ma trận Truy vết Yêu cầu (RTM) & Đóng gói Bàn giao Phát hành Cổng Cuối kỳ (Ngày D20 — Gate D20)
+        Ma trận truy vết & đóng gói bàn giao phát hành
       </h2>
 
       {statusMsg && (

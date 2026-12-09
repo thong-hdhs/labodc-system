@@ -90,7 +90,7 @@ export const ProductionReadinessChecklistPanel: React.FC = () => {
       }}
     >
       <h2>
-        Giám sát SLA Phi chức năng, Kiểm toán Bảo mật RBAC & Sẵn sàng Production (Ngày D19 — REQ-NFR-01/02/03)
+        Giám sát sẵn sàng vận hành & bảo mật hệ thống
       </h2>
 
       {statusMsg && (

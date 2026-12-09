@@ -120,7 +120,7 @@ async function apiRequest<T>(
 }
 
 export const MentorTeamsPage: React.FC = () => {
-  const { accessToken, logout } = useAuth();
+  const { accessToken } = useAuth();
   const [workspaces, setWorkspaces] = useState<ProjectWorkspace[]>([]);
   const [selectedApplications, setSelectedApplications] = useState<
     Record<string, string[]>
@@ -237,11 +237,6 @@ export const MentorTeamsPage: React.FC = () => {
         <div>
           <h1>Quản lý Team và kế hoạch dự án</h1>
           <p>Chỉ thao tác trên dự án được phân công cho Mentor.</p>
-        </div>
-        <div className="ops-inline">
-          <Link to="/mentor/applications">Ứng viên</Link>
-          <Link to="/mentor/reports">Báo cáo & đánh giá</Link>
-          <button onClick={logout}>Đăng xuất</button>
         </div>
       </header>
       {error && <p role="alert" className="ops-alert">{error}</p>}
@@ -488,7 +483,7 @@ export const MentorTeamsPage: React.FC = () => {
         );
       })}
       <style>{`
-        .ops-page{max-width:1000px;margin:32px auto;padding:0 20px;font-family:Arial,sans-serif;color:#1f2937}
+        .ops-page{max-width:1000px;margin:32px auto;padding:0 20px;color:#1f2937}
         .ops-header,.ops-inline{display:flex;align-items:center;justify-content:space-between;gap:12px}
         .ops-card{border:1px solid #d1d5db;border-radius:10px;padding:20px;margin:20px 0;background:#fff}
         .ops-option{display:block;margin:8px 0}

@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
 import './talent-pages.css';
 
@@ -40,7 +39,7 @@ export const TalentApplicationsPage: React.FC = () => {
       if (!response.ok) throw new Error(await readError(response));
       setApplications((await response.json()) as TalentApplication[]);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Không thể tải đơn ứng tuyển.');
+    setError('Không thể tải danh sách đơn ứng tuyển lúc này. Vui lòng thử lại.');
     } finally {
       setLoading(false);
     }
@@ -73,10 +72,6 @@ export const TalentApplicationsPage: React.FC = () => {
   return (
     <main className="talent-page">
       <h1>Đơn ứng tuyển của tôi</h1>
-      <nav>
-        <Link to="/talent">Hồ sơ</Link>{' | '}
-        <Link to="/talent/projects">Khám phá dự án</Link>
-      </nav>
       <button type="button" onClick={() => void loadApplications()} disabled={loading}>
         Làm mới trạng thái
       </button>

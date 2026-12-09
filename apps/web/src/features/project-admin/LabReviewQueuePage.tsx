@@ -55,7 +55,7 @@ interface ChangeRequestQueueItem {
 }
 
 export const LabReviewQueuePage: React.FC = () => {
-  const { user, accessToken, logout } = useAuth();
+  const { user, accessToken } = useAuth();
   const [enterprises, setEnterprises] = useState<EnterpriseItem[]>([]);
   const [proposals, setProposals] = useState<ProposalQueueItem[]>([]);
   const [changeRequests, setChangeRequests] = useState<
@@ -287,27 +287,10 @@ export const LabReviewQueuePage: React.FC = () => {
   };
 
   return (
-    <div style={{ maxWidth: 980, margin: '32px auto', padding: 24 }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
-        <h1>
-          Bảng điều khiển Lab Admin — Xét duyệt, Công bố & Đổi phạm vi / Hủy
-          (REQ-LAB-01 & REQ-LAB-02)
-        </h1>
-        <div>
-          {user?.role === UserRole.LAB_ADMIN && (
-            <Link to="/lab-admin/reports">Báo cáo & đánh giá</Link>
-          )}{' '}
-          <button onClick={logout} style={{ padding: '6px 12px' }}>
-            Đăng xuất ({user?.email})
-          </button>
-        </div>
-      </div>
+    <main className="lab-admin-page">
+      <header className="page-header">
+        <h1>Bảng điều khiển Lab Admin</h1>
+      </header>
 
       {statusMsg && (
         <div
@@ -334,8 +317,18 @@ export const LabReviewQueuePage: React.FC = () => {
         </div>
       )}
 
-      <section style={{ marginBottom: 28 }}>
-        <h3>1. Hàng đợi Xác thực Pháp nhân Doanh nghiệp ({enterprises.length})</h3>
+      <section className="section-card lab-admin-card">
+        <div className="section-card-header lab-admin-card-header">
+          <h2>Xác thực pháp nhân doanh nghiệp</h2>
+          <span className="count-pill">{enterprises.length} hồ sơ</span>
+        </div>
+        {enterprises.length === 0 && (
+          <div className="empty-state compact-empty">
+            <span className="empty-state-icon" aria-hidden="true">✓</span>
+            <h3>Không có hồ sơ chờ xác thực</h3>
+            <p>Hồ sơ doanh nghiệp mới sẽ xuất hiện tại đây để bạn kiểm tra.</p>
+          </div>
+        )}
         {enterprises.map((ent) => (
           <div
             key={ent.id}
@@ -371,24 +364,17 @@ export const LabReviewQueuePage: React.FC = () => {
         ))}
       </section>
 
-      <section style={{ marginBottom: 28 }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <h3>
-            2. Hàng đợi Xét duyệt Đề xuất & Điều khiển Vòng đời Dự án (
-            {proposals.length})
-          </h3>
-          <label>
-            Lọc trạng thái:{' '}
+      <section className="section-card lab-admin-card">
+        <div className="section-card-header lab-admin-card-header lab-admin-filter-header">
+          <div>
+            <h2>Xét duyệt đề xuất & vòng đời dự án</h2>
+            <span className="count-pill">{proposals.length} đề xuất</span>
+          </div>
+          <label className="form-field lab-admin-status-filter">
+            <span>Lọc trạng thái</span>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              style={{ padding: 6 }}
             >
               <option value="">Tất cả trạng thái</option>
               <option value={ProjectStatus.SUBMITTED}>
@@ -412,69 +398,63 @@ export const LabReviewQueuePage: React.FC = () => {
             </select>
           </label>
         </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 2fr 1fr',
-            gap: 12,
-            padding: 12,
-            background: '#f8fafc',
-            border: '1px solid #e2e8f0',
-            borderRadius: 8,
-            marginBottom: 16,
-          }}
-        >
-          <label>
-            Mã lý do (Khi Yêu cầu bổ sung / Từ chối)
+        <div className="form-grid lab-admin-review-grid">
+          <label className="form-field">
+            Mã lý do
             <select
               value={reasonCode}
               onChange={(e) =>
                 setReasonCode(e.target.value as ProposalRejectionReasonCode)
               }
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
             >
               <option value={ProposalRejectionReasonCode.MISSING_SCOPE}>
-                MISSING_SCOPE (Thiếu phạm vi)
+                Thiếu phạm vi
               </option>
               <option value={ProposalRejectionReasonCode.BUDGET_MISMATCH}>
-                BUDGET_MISMATCH (Ngân sách chưa phù hợp)
+                Ngân sách chưa phù hợp
               </option>
               <option value={ProposalRejectionReasonCode.TECH_STACK_UNSUPPORTED}>
-                TECH_STACK_UNSUPPORTED (Công nghệ ngoài phạm vi)
+                Công nghệ ngoài phạm vi
               </option>
               <option value={ProposalRejectionReasonCode.UNVERIFIED_ENTERPRISE}>
-                UNVERIFIED_ENTERPRISE (Chưa xác minh DN)
+                Chưa xác minh doanh nghiệp
               </option>
               <option value={ProposalRejectionReasonCode.OTHER}>
-                OTHER (Lý do khác)
+                Lý do khác
               </option>
             </select>
+            <span className="field-helper">Dùng khi yêu cầu bổ sung hoặc từ chối</span>
           </label>
 
-          <label>
-            Ghi chú xét duyệt / Lý do phản hồi (Tối thiểu 15 ký tự khi Reject /
-            Request Info)
-            <input
-              type="text"
-              placeholder="Nhập ghi chú xét duyệt hoặc lý do yêu cầu bổ sung / từ chối..."
-              value={reasonNote}
-              onChange={(e) => setReasonNote(e.target.value)}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            />
-          </label>
-
-          <label>
-            Hạn đóng nhận đơn (Khi Publish)
+          <label className="form-field">
+            Hạn đóng nhận đơn
             <input
               type="date"
               value={closeDateInput}
               onChange={(e) => setCloseDateInput(e.target.value)}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
             />
+            <span className="field-helper">Áp dụng khi công bố dự án</span>
+          </label>
+
+          <label className="form-field form-field-full">
+            Ghi chú xét duyệt / phản hồi
+            <textarea
+              rows={3}
+              placeholder="Nhập ghi chú xét duyệt hoặc lý do yêu cầu bổ sung / từ chối..."
+              value={reasonNote}
+              onChange={(e) => setReasonNote(e.target.value)}
+            />
+            <span className="field-helper">Tối thiểu 15 ký tự khi từ chối hoặc yêu cầu bổ sung</span>
           </label>
         </div>
 
+        {proposals.length === 0 && (
+          <div className="empty-state compact-empty">
+            <span className="empty-state-icon" aria-hidden="true">✓</span>
+            <h3>Không có đề xuất chờ xét duyệt</h3>
+            <p>Các đề xuất mới của doanh nghiệp sẽ xuất hiện tại đây.</p>
+          </div>
+        )}
         {proposals.map((item) => (
           <div
             key={item.id}
@@ -577,20 +557,29 @@ export const LabReviewQueuePage: React.FC = () => {
         ))}
       </section>
 
-      <section>
-        <h3>
-          3. Hàng đợi Phê duyệt Đổi phạm vi (SCOPE_CHANGE) & Hủy dự án (CANCEL)
-          — Ngày D11 ({changeRequests.length})
-        </h3>
-        <div style={{ marginBottom: 12 }}>
-          <input
-            type="text"
-            placeholder="Nhập ghi chú phê duyệt hoặc lý do từ chối yêu cầu thay đổi/hủy (tối thiểu 10 ký tự khi từ chối)..."
+      <section className="section-card lab-admin-card">
+        <div className="section-card-header lab-admin-card-header">
+          <h2>Phê duyệt đổi phạm vi & hủy dự án</h2>
+          <span className="count-pill">{changeRequests.length} yêu cầu</span>
+        </div>
+        <label className="form-field lab-admin-change-note">
+          Ghi chú phê duyệt / lý do từ chối
+          <textarea
+            rows={3}
+            placeholder="Nhập ghi chú phê duyệt hoặc lý do từ chối yêu cầu..."
             value={crDecisionNote}
             onChange={(e) => setCrDecisionNote(e.target.value)}
-            style={{ width: '100%', padding: 8 }}
           />
-        </div>
+          <span className="field-helper">Tối thiểu 10 ký tự khi từ chối</span>
+        </label>
+
+        {changeRequests.length === 0 && (
+          <div className="empty-state compact-empty">
+            <span className="empty-state-icon" aria-hidden="true">✓</span>
+            <h3>Không có yêu cầu đổi phạm vi hoặc hủy dự án</h3>
+            <p>Các yêu cầu mới sẽ xuất hiện tại đây để Lab xem xét.</p>
+          </div>
+        )}
 
         {changeRequests.map((cr) => (
           <div
@@ -664,6 +653,6 @@ export const LabReviewQueuePage: React.FC = () => {
           </div>
         ))}
       </section>
-    </div>
+    </main>
   );
 };
