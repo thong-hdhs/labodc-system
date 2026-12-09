@@ -3,12 +3,15 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
 import { ReleaseHandoverService } from './release-handover.service';
 import { ProductionGoliveService } from './production-golive.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   FinalCompletionCertificateEntity,
   IssueFinalCompletionCertificateDto,
@@ -17,7 +20,7 @@ import {
 } from './final-archival.types';
 
 @Injectable()
-export class FinalArchivalService {
+export class FinalArchivalService implements OnModuleInit {
   private readonly certificates: FinalCompletionCertificateEntity[] = [];
   private certSequence = 1;
 
@@ -26,11 +29,23 @@ export class FinalArchivalService {
     private readonly productionReadinessService: ProductionReadinessService,
     private readonly releaseHandoverService: ReleaseHandoverService,
     private readonly productionGoliveService: ProductionGoliveService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
 
-  getProject22DayMasterSummary(
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const certs =
+      await this.recordStore.listByKind<FinalCompletionCertificateEntity>(
+        'FINAL_CERTIFICATE',
+      );
+    this.certificates.push(...certs);
+    this.certSequence = this.certificates.length + 1;
+  }
+
+  async getProject22DayMasterSummary(
     user: JwtPayload,
-  ): Project22DayMasterSummaryDto {
+  ): Promise<Project22DayMasterSummaryDto> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -44,7 +59,7 @@ export class FinalArchivalService {
       this.releaseHandoverService.getRequirementsTraceabilityMatrix(user);
     const sla = this.productionReadinessService.listSlaBenchmarks(user);
     const recon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const mobileContract =
       this.productionGoliveService.verifyMobileCompanionContract(user);
 
@@ -138,10 +153,10 @@ export class FinalArchivalService {
     };
   }
 
-  issueFinalCompletionCertificate(
+  async issueFinalCompletionCertificate(
     user: JwtPayload,
     dto: IssueFinalCompletionCertificateDto,
-  ): FinalCompletionCertificateEntity {
+  ): Promise<FinalCompletionCertificateEntity> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có thẩm quyền cấp Chứng nhận Hoàn thành Dự án & Lưu trữ Hồ sơ Cuối khóa D22.',
@@ -160,7 +175,7 @@ export class FinalArchivalService {
       );
     }
 
-    const summary = this.getProject22DayMasterSummary(user);
+    const summary = await this.getProject22DayMasterSummary(user);
     if (!summary.allGatesPassed) {
       throw new ConflictException({
         code: 'GATE_D22_ARCHIVAL_PRECONDITION_FAILED',
@@ -214,6 +229,7 @@ export class FinalArchivalService {
     };
 
     this.certificates.push(cert);
+    await this.recordStore?.append('FINAL_CERTIFICATE', cert);
     return cert;
   }
 

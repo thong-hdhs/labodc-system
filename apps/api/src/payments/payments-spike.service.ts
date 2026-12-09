@@ -3,9 +3,22 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
+import {
+  PayosPaymentOrderOrmEntity,
+  PayosWebhookEventOrmEntity,
+} from '../database/entities/payments.entities';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
+import {
+  createPayosOrderSignature,
+  createPayosWebhookSignature,
+  verifyPayosWebhookSignature,
+} from './payos-signature.util';
 import {
   CreatePayosOrderDto,
   PaymentOrderStatus,
@@ -13,11 +26,6 @@ import {
   PayosWebhookBodyDto,
   PayosWebhookEventEntity,
 } from './payos-spike.types';
-import {
-  createPayosOrderSignature,
-  createPayosWebhookSignature,
-  verifyPayosWebhookSignature,
-} from './payos-signature.util';
 
 @Injectable()
 export class PaymentsSpikeService {
@@ -29,16 +37,24 @@ export class PaymentsSpikeService {
   private orderSequence = 260001;
   private webhookSequence = 1;
 
-  constructor(private readonly projectRepository: ProjectProposalRepository) {}
+  constructor(
+    private readonly projectRepository: ProjectProposalRepository,
+    @Optional()
+    @InjectRepository(PayosPaymentOrderOrmEntity)
+    private readonly orderRepo?: Repository<PayosPaymentOrderOrmEntity>,
+    @Optional()
+    @InjectRepository(PayosWebhookEventOrmEntity)
+    private readonly webhookRepo?: Repository<PayosWebhookEventOrmEntity>,
+  ) {}
 
   getPaymentMode(): 'SANDBOX' | 'PRODUCTION' {
     return process.env.PAYMENT_MODE === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX';
   }
 
-  createSandboxPaymentOrder(
+  async createSandboxPaymentOrder(
     user: JwtPayload,
     dto: CreatePayosOrderDto,
-  ): PayosPaymentOrderEntity {
+  ): Promise<PayosPaymentOrderEntity> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -49,7 +65,11 @@ export class PaymentsSpikeService {
       );
     }
 
-    const project = this.projectRepository.findById(dto.projectId);
+    if (!dto || typeof dto !== 'object' || !dto.projectId) {
+      throw new BadRequestException('projectId là bắt buộc.');
+    }
+
+    const project = await this.projectRepository.findById(dto.projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${dto.projectId}.`);
     }
@@ -75,11 +95,13 @@ export class PaymentsSpikeService {
       );
     }
 
-    const orderCode = this.orderSequence++;
+    const orderCode = await this.nextOrderCode();
     const returnUrl =
-      dto.returnUrl?.trim() || 'http://localhost:5173/finance/payos-spike?status=return';
+      dto.returnUrl?.trim() ||
+      'http://localhost:5173/finance/payos-spike?status=return';
     const cancelUrl =
-      dto.cancelUrl?.trim() || 'http://localhost:5173/finance/payos-spike?status=cancel';
+      dto.cancelUrl?.trim() ||
+      'http://localhost:5173/finance/payos-spike?status=cancel';
     const description = (
       dto.description?.trim() || `LABODC ${project.code} ${dto.milestoneName}`
     ).slice(0, 25);
@@ -92,43 +114,65 @@ export class PaymentsSpikeService {
       returnUrl,
     });
 
-    const now = new Date().toISOString();
-    const order: PayosPaymentOrderEntity = {
-      id: `pay-order-${orderCode}`,
-      orderCode,
-      projectId: project.id,
-      enterpriseUserId: project.ownerUserId,
-      milestoneName: dto.milestoneName.trim(),
-      amount: dto.amount,
-      currency: 'VND',
-      paymentMode: this.getPaymentMode(),
-      status: PaymentOrderStatus.PENDING_PAYMENT,
-      description,
-      returnUrl,
-      cancelUrl,
-      checkoutUrl: `https://sandbox.payos.vn/web/checkout/${orderCode}`,
-      qrCode: `00020101021238570010A000000727012700069704220113LABODC${orderCode}0208QRIBFTTA5303704540${dto.amount}5802VN6304`,
-      signature,
-      paidAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const checkoutUrl = `https://sandbox.payos.vn/web/checkout/${orderCode}`;
+    const qrCode = `00020101021238570010A000000727012700069704220113LABODC${orderCode}0208QRIBFTTA5303704540${dto.amount}5802VN6304`;
 
-    this.ordersByCode.set(orderCode, order);
-    return order;
+    if (!this.orderRepo) {
+      const now = new Date().toISOString();
+      const order: PayosPaymentOrderEntity = {
+        id: `pay-order-${orderCode}`,
+        orderCode,
+        projectId: project.id,
+        enterpriseUserId: project.ownerUserId,
+        milestoneName: dto.milestoneName.trim(),
+        amount: dto.amount,
+        currency: 'VND',
+        paymentMode: this.getPaymentMode(),
+        status: PaymentOrderStatus.PENDING_PAYMENT,
+        description,
+        returnUrl,
+        cancelUrl,
+        checkoutUrl,
+        qrCode,
+        signature,
+        paidAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.ordersByCode.set(orderCode, order);
+      return order;
+    }
+
+    const saved = await this.orderRepo.save(
+      this.orderRepo.create({
+        id: randomUUID(),
+        orderCode,
+        projectId: project.id,
+        enterpriseUserId: project.ownerUserId,
+        milestoneName: dto.milestoneName.trim(),
+        amount: dto.amount,
+        currency: 'VND',
+        paymentMode: this.getPaymentMode(),
+        status: PaymentOrderStatus.PENDING_PAYMENT,
+        description,
+        returnUrl,
+        cancelUrl,
+        checkoutUrl,
+        qrCode,
+        signature,
+        paidAt: null,
+      }),
+    );
+    return this.toOrderEntity(saved);
   }
 
-  /**
-   * DEC-04: Tuyệt đối không dùng Client Redirect URL để cập nhật trạng thái PAID.
-   * Endpoint này chỉ đọc trạng thái hiện tại từ Server.
-   */
-  checkClientRedirectReturn(orderCode: number): {
+  async checkClientRedirectReturn(orderCode: number): Promise<{
     orderCode: number;
     status: PaymentOrderStatus;
     trustedSource: 'WEBHOOK_ONLY';
     message: string;
-  } {
-    const order = this.ordersByCode.get(Number(orderCode));
+  }> {
+    const order = await this.findOrderByCode(Number(orderCode));
     if (!order) {
       throw new NotFoundException(`Không tìm thấy đơn thanh toán ${orderCode}.`);
     }
@@ -144,15 +188,17 @@ export class PaymentsSpikeService {
     };
   }
 
-  handlePayosWebhook(payload: PayosWebhookBodyDto): {
+  async handlePayosWebhook(payload: PayosWebhookBodyDto): Promise<{
     acknowledged: boolean;
     idempotentReplay: boolean;
     orderCode: number;
     orderStatus: PaymentOrderStatus;
     webhookEventId: string;
-  } {
+  }> {
     if (!payload || !payload.data || !payload.data.orderCode) {
-      throw new BadRequestException('Payload Webhook PayOS thiếu dữ liệu data.orderCode.');
+      throw new BadRequestException(
+        'Payload Webhook PayOS thiếu dữ liệu data.orderCode.',
+      );
     }
 
     const isValidSig = verifyPayosWebhookSignature(
@@ -167,7 +213,7 @@ export class PaymentsSpikeService {
     }
 
     const orderCode = Number(payload.data.orderCode);
-    const order = this.ordersByCode.get(orderCode);
+    const order = await this.findOrderByCode(orderCode);
     if (!order) {
       throw new NotFoundException(`Không tìm thấy đơn thanh toán ${orderCode}.`);
     }
@@ -182,7 +228,58 @@ export class PaymentsSpikeService {
       payload.idempotencyKey?.trim() ||
       `PAYOS-${orderCode}-${payload.data.reference}`;
 
-    const existingEvent = this.webhookEventsByKey.get(idempotencyKey);
+    if (!this.orderRepo || !this.webhookRepo) {
+      const existingEvent = this.webhookEventsByKey.get(idempotencyKey);
+      if (existingEvent) {
+        return {
+          acknowledged: true,
+          idempotentReplay: true,
+          orderCode: order.orderCode,
+          orderStatus: order.status,
+          webhookEventId: existingEvent.id,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const webhookEvent: PayosWebhookEventEntity = {
+        id: `webhook-evt-${this.webhookSequence++}`,
+        provider: 'PAYOS',
+        idempotencyKey,
+        orderCode,
+        rawPayload: payload,
+        signature: payload.signature,
+        processedAt: now,
+      };
+
+      this.webhookEventsByKey.set(idempotencyKey, webhookEvent);
+
+      if (
+        payload.success &&
+        payload.code === '00' &&
+        payload.data.code === '00'
+      ) {
+        order.status = PaymentOrderStatus.PAID;
+        order.paidAt = now;
+        order.updatedAt = now;
+        this.ordersByCode.set(orderCode, order);
+      } else {
+        order.status = PaymentOrderStatus.FAILED;
+        order.updatedAt = now;
+        this.ordersByCode.set(orderCode, order);
+      }
+
+      return {
+        acknowledged: true,
+        idempotentReplay: false,
+        orderCode: order.orderCode,
+        orderStatus: order.status,
+        webhookEventId: webhookEvent.id,
+      };
+    }
+
+    const existingEvent = await this.webhookRepo.findOne({
+      where: { idempotencyKey },
+    });
     if (existingEvent) {
       return {
         acknowledged: true,
@@ -193,47 +290,44 @@ export class PaymentsSpikeService {
       };
     }
 
-    const now = new Date().toISOString();
-    const webhookEvent: PayosWebhookEventEntity = {
-      id: `webhook-evt-${this.webhookSequence++}`,
-      provider: 'PAYOS',
-      idempotencyKey,
-      orderCode,
-      rawPayload: payload,
-      signature: payload.signature,
-      processedAt: now,
-    };
+    const savedEvent = await this.webhookRepo.save(
+      this.webhookRepo.create({
+        id: randomUUID(),
+        provider: 'PAYOS',
+        idempotencyKey,
+        orderCode,
+        rawPayload: payload,
+        signature: payload.signature,
+      }),
+    );
 
-    this.webhookEventsByKey.set(idempotencyKey, webhookEvent);
+    const nextStatus =
+      payload.success && payload.code === '00' && payload.data.code === '00'
+        ? PaymentOrderStatus.PAID
+        : PaymentOrderStatus.FAILED;
 
-    if (payload.success && payload.code === '00' && payload.data.code === '00') {
-      order.status = PaymentOrderStatus.PAID;
-      order.paidAt = now;
-      order.updatedAt = now;
-      this.ordersByCode.set(orderCode, order);
-    } else {
-      order.status = PaymentOrderStatus.FAILED;
-      order.updatedAt = now;
-      this.ordersByCode.set(orderCode, order);
-    }
+    await this.orderRepo.update(
+      { orderCode },
+      {
+        status: nextStatus,
+        paidAt: nextStatus === PaymentOrderStatus.PAID ? new Date() : null,
+      },
+    );
 
     return {
       acknowledged: true,
       idempotentReplay: false,
       orderCode: order.orderCode,
-      orderStatus: order.status,
-      webhookEventId: webhookEvent.id,
+      orderStatus: nextStatus,
+      webhookEventId: savedEvent.id,
     };
   }
 
-  /**
-   * Tiện ích phục vụ Spike/Demo trên môi trường SANDBOX để tạo payload Webhook có chữ ký HMAC chuẩn
-   */
-  buildSignedSandboxWebhookPayload(
+  async buildSignedSandboxWebhookPayload(
     orderCode: number,
     reference = 'FT26306999999',
-  ): PayosWebhookBodyDto {
-    const order = this.ordersByCode.get(Number(orderCode));
+  ): Promise<PayosWebhookBodyDto> {
+    const order = await this.findOrderByCode(Number(orderCode));
     if (!order) {
       throw new NotFoundException(`Không tìm thấy đơn thanh toán ${orderCode}.`);
     }
@@ -259,22 +353,78 @@ export class PaymentsSpikeService {
     };
   }
 
-  listOrdersForProject(
+  async listOrdersForProject(
     user: JwtPayload,
     projectId?: string,
-  ): PayosPaymentOrderEntity[] {
-    const all = Array.from(this.ordersByCode.values());
-    const filtered = projectId
-      ? all.filter((o) => o.projectId === projectId)
-      : all;
+  ): Promise<PayosPaymentOrderEntity[]> {
+    let list: PayosPaymentOrderEntity[];
+    if (!this.orderRepo) {
+      list = Array.from(this.ordersByCode.values());
+      if (projectId) {
+        list = list.filter((o) => o.projectId === projectId);
+      }
+    } else {
+      const rows = await this.orderRepo.find({
+        where: projectId ? { projectId } : undefined,
+        order: { createdAt: 'DESC' },
+      });
+      list = rows.map((row) => this.toOrderEntity(row));
+    }
 
     if (
       user.role === UserRole.LAB_ADMIN ||
       user.role === UserRole.SYSTEM_ADMIN
     ) {
-      return filtered;
+      return list;
     }
 
-    return filtered.filter((o) => o.enterpriseUserId === user.sub);
+    return list.filter((o) => o.enterpriseUserId === user.sub);
+  }
+
+  private async findOrderByCode(
+    orderCode: number,
+  ): Promise<PayosPaymentOrderEntity | null> {
+    if (!this.orderRepo) {
+      return this.ordersByCode.get(orderCode) ?? null;
+    }
+    const row = await this.orderRepo.findOne({ where: { orderCode } });
+    return row ? this.toOrderEntity(row) : null;
+  }
+
+  private async nextOrderCode(): Promise<number> {
+    if (!this.orderRepo) {
+      return this.orderSequence++;
+    }
+    const raw = await this.orderRepo
+      .createQueryBuilder('o')
+      .select('MAX(o.orderCode)', 'max')
+      .getRawOne<{ max: string | number | null }>();
+    const currentMax = raw?.max ? Number(raw.max) : 0;
+    return Math.max(260001, currentMax + 1);
+  }
+
+  private toOrderEntity(
+    row: PayosPaymentOrderOrmEntity,
+  ): PayosPaymentOrderEntity {
+    return {
+      id: row.id,
+      orderCode: Number(row.orderCode),
+      projectId: row.projectId,
+      enterpriseUserId: row.enterpriseUserId,
+      milestoneName: row.milestoneName,
+      amount: Number(row.amount),
+      currency: row.currency,
+      paymentMode: row.paymentMode,
+      status: row.status,
+      description: row.description,
+      returnUrl: row.returnUrl,
+      cancelUrl: row.cancelUrl,
+      checkoutUrl: row.checkoutUrl,
+      qrCode: row.qrCode,
+      signature: row.signature,
+      paidAt: row.paidAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
   }
 }

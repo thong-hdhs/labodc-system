@@ -50,8 +50,8 @@ describe('EnterpriseService Unit Tests (D6 - REQ-ENT-01)', () => {
     service = new EnterpriseService(repository);
   });
 
-  it('Tạo mới hồ sơ doanh nghiệp hợp lệ ở trạng thái PENDING_VERIFICATION', () => {
-    const profile = service.upsertMyProfile(enterpriseUserA, validPayload);
+  it('Tạo mới hồ sơ doanh nghiệp hợp lệ ở trạng thái PENDING_VERIFICATION', async () => {
+    const profile = await service.upsertMyProfile(enterpriseUserA, validPayload);
     expect(profile.id).toBeDefined();
     expect(profile.ownerUserId).toBe(enterpriseUserA.sub);
     expect(profile.taxCode).toBe('0101248141');
@@ -60,40 +60,44 @@ describe('EnterpriseService Unit Tests (D6 - REQ-ENT-01)', () => {
     );
   });
 
-  it('Chặn trùng mã số thuế (409 Conflict) khi Doanh nghiệp B dùng mã số thuế của Doanh nghiệp A', () => {
-    service.upsertMyProfile(enterpriseUserA, validPayload);
-    expect(() =>
+  it('Chặn trùng mã số thuế (409 Conflict) khi Doanh nghiệp B dùng mã số thuế của Doanh nghiệp A', async () => {
+    await service.upsertMyProfile(enterpriseUserA, validPayload);
+    await expect(
       service.upsertMyProfile(enterpriseUserB, {
         ...validPayload,
         companyName: 'Công ty TNHH Công nghệ B',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 
-  it('Chặn chỉnh sửa chéo (403 Forbidden) khi Doanh nghiệp B cố sửa hồ sơ của Doanh nghiệp A', () => {
-    const profileA = service.upsertMyProfile(enterpriseUserA, validPayload);
-    expect(() =>
+  it('Chặn chỉnh sửa chéo (403 Forbidden) khi Doanh nghiệp B cố sửa hồ sơ của Doanh nghiệp A', async () => {
+    const profileA = await service.upsertMyProfile(enterpriseUserA, validPayload);
+    await expect(
       service.updateProfileById(enterpriseUserB, profileA.id, {
         ...validPayload,
         companyName: 'Giả mạo tên công ty A',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('Lab Admin duyệt hồ sơ sang VERIFIED và bắt buộc nhập lý do khi REJECTED', () => {
-    const profileA = service.upsertMyProfile(enterpriseUserA, validPayload);
+  it('Lab Admin duyệt hồ sơ sang VERIFIED và bắt buộc nhập lý do khi REJECTED', async () => {
+    const profileA = await service.upsertMyProfile(enterpriseUserA, validPayload);
 
-    expect(() =>
+    await expect(
       service.verifyEnterpriseProfile(labAdminUser, profileA.id, {
         status: EnterpriseVerificationStatus.REJECTED,
         note: 'Ngắn',
       }),
-    ).toThrow(BadRequestException);
+    ).rejects.toThrow(BadRequestException);
 
-    const verified = service.verifyEnterpriseProfile(labAdminUser, profileA.id, {
-      status: EnterpriseVerificationStatus.VERIFIED,
-      note: 'Đã đối chiếu mã số thuế hợp lệ trên hệ thống quốc gia.',
-    });
+    const verified = await service.verifyEnterpriseProfile(
+      labAdminUser,
+      profileA.id,
+      {
+        status: EnterpriseVerificationStatus.VERIFIED,
+        note: 'Đã đối chiếu mã số thuế hợp lệ trên hệ thống quốc gia.',
+      },
+    );
 
     expect(verified.verificationStatus).toBe(
       EnterpriseVerificationStatus.VERIFIED,

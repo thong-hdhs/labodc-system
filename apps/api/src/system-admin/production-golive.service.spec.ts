@@ -51,8 +51,8 @@ describe('ProductionGoliveService Unit Tests (D21 - Mobile Contract, Smoke Suite
     expect(report.targetAppPath).toBe('apps/mobile');
   });
 
-  it('Thực thi Post-Deploy Smoke Suite đạt 100% và cho phép SYSTEM_ADMIN ký đóng cổng Gate D21', () => {
-    const smokeRun = goliveService.executePostDeploySmokeSuite(labAdmin, {
+  it('Thực thi Post-Deploy Smoke Suite đạt 100% và cho phép SYSTEM_ADMIN ký đóng cổng Gate D21', async () => {
+    const smokeRun = await goliveService.executePostDeploySmokeSuite(labAdmin, {
       releaseTag: 'v1.0.0-golive-d21',
       environmentName: 'PRODUCTION',
     });
@@ -60,14 +60,14 @@ describe('ProductionGoliveService Unit Tests (D21 - Mobile Contract, Smoke Suite
     expect(smokeRun.passRatePercent).toBe(100);
     expect(smokeRun.totalChecks).toBe(6);
 
-    expect(() =>
+    await expect(
       goliveService.signOffSprint3GateD21(labAdmin, {
         smokeRunId: smokeRun.id,
         signoffNote: 'Lab Admin thử ký đóng cổng Gate D21.',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    const signoff = goliveService.signOffSprint3GateD21(sysAdmin, {
+    const signoff = await goliveService.signOffSprint3GateD21(sysAdmin, {
       smokeRunId: smokeRun.id,
       signoffNote:
         'Xác nhận hoàn tất 100% Smoke Test và đóng cổng Sprint 3 Gate D21.',
@@ -77,8 +77,8 @@ describe('ProductionGoliveService Unit Tests (D21 - Mobile Contract, Smoke Suite
     expect(signoff.gateStatus).toBe('PASSED');
   });
 
-  it('Chặn ký đóng cổng Gate D21 nếu có chỉ số SLA P95 vượt ngưỡng (409 Conflict)', () => {
-    const smokeRun = goliveService.executePostDeploySmokeSuite(sysAdmin, {
+  it('Chặn ký đóng cổng Gate D21 nếu có chỉ số SLA P95 vượt ngưỡng (409 Conflict)', async () => {
+    const smokeRun = await goliveService.executePostDeploySmokeSuite(sysAdmin, {
       releaseTag: 'v1.0.0-golive-d21',
     });
 
@@ -88,11 +88,11 @@ describe('ProductionGoliveService Unit Tests (D21 - Mobile Contract, Smoke Suite
       observedP95Ms: 720,
     });
 
-    expect(() =>
+    await expect(
       goliveService.signOffSprint3GateD21(sysAdmin, {
         smokeRunId: smokeRun.id,
         signoffNote: 'Thử ký đóng cổng Gate D21 khi SLA vi phạm.',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 });

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 import './mentor-applications.css';
 
 type ApplicationStatus =
@@ -76,7 +77,7 @@ export const MentorApplicationsPage: React.FC = () => {
     setError('');
     try {
       const response = await fetch(
-        'http://localhost:3000/api/v1/mentor/me/applications',
+        `${API_BASE}/mentor/me/applications`,
         { headers: { Authorization: `Bearer ${accessToken}` } },
       );
       if (!response.ok) throw new Error(await readError(response));
@@ -96,7 +97,7 @@ export const MentorApplicationsPage: React.FC = () => {
     if (!accessToken) return;
     try {
       const response = await fetch(
-        'http://localhost:3000/api/v1/mentor/me/invitations',
+        `${API_BASE}/mentor/me/invitations`,
         { headers: { Authorization: 'Bearer ' + accessToken } },
       );
       if (!response.ok) throw new Error(await readError(response));
@@ -124,7 +125,7 @@ export const MentorApplicationsPage: React.FC = () => {
     setNotice('');
     try {
       const result = await fetch(
-        `http://localhost:3000/api/v1/mentor/me/invitations/${encodeURIComponent(invitationId)}/${response}`,
+        `${API_BASE}/mentor/me/invitations/${encodeURIComponent(invitationId)}/${response}`,
         {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + accessToken },
@@ -157,7 +158,7 @@ export const MentorApplicationsPage: React.FC = () => {
     setNotice('');
     try {
       const response = await fetch(
-        `http://localhost:3000/api/v1/mentor/applications/${encodeURIComponent(applicationId)}/${action}`,
+        `${API_BASE}/mentor/applications/${encodeURIComponent(applicationId)}/${action}`,
         {
           method: 'POST',
           headers: {

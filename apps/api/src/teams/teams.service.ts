@@ -5,11 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { JwtPayload, ProjectStatus } from '@labodc/shared-types';
-import { AuthService } from '../auth/auth.service';
 import { ApplicationRepository } from '../applications/application.repository';
 import { ApplicationStatus } from '../applications/application.types';
 import { MentorAssignmentRepository } from '../applications/mentor-assignment.repository';
+import { AuthService } from '../auth/auth.service';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
+import { TeamRepository } from './team.repository';
 import {
   AddTeamMemberDto,
   AppointTeamLeaderDto,
@@ -17,7 +18,6 @@ import {
   TeamEntity,
   TeamMemberEntity,
 } from './team.types';
-import { TeamRepository } from './team.repository';
 
 @Injectable()
 export class TeamsService {
@@ -29,42 +29,61 @@ export class TeamsService {
     private readonly authService: AuthService,
   ) {}
 
-  listMentorProjects(user: JwtPayload) {
-    return this.mentorAssignmentRepository.findByMentor(user.sub).map((assignment) => {
-      const project = this.projectRepository.findById(assignment.projectId);
-      if (!project) {
-        throw new NotFoundException('Không tìm thấy dự án được phân công.');
-      }
-      const team = this.teamRepository.findByProject(project.id);
-      const eligibleApplications = this.applicationRepository
-        .findByProject(project.id)
-        .filter(
-          (application) =>
-            application.status === ApplicationStatus.ACCEPTED &&
-            !this.teamRepository.findByMember(application.applicantUserId),
-        )
-        .map((application) => ({
-          applicationId: application.id,
-          userId: application.applicantUserId,
-          fullName: this.getUserFullName(application.applicantUserId),
-        }));
+  async listMentorProjects(user: JwtPayload) {
+    const assignments = await this.mentorAssignmentRepository.findByMentor(
+      user.sub,
+    );
+    return Promise.all(
+      assignments.map(async (assignment) => {
+        const project = await this.projectRepository.findById(
+          assignment.projectId,
+        );
+        if (!project) {
+          throw new NotFoundException('Không tìm thấy dự án được phân công.');
+        }
+        const team = await this.teamRepository.findByProject(project.id);
+        const projectApplications =
+          await this.applicationRepository.findByProject(project.id);
+        const eligibleApplications = (
+          await Promise.all(
+            projectApplications
+              .filter(
+                (application) =>
+                  application.status === ApplicationStatus.ACCEPTED,
+              )
+              .map(async (application) => {
+                const inTeam = await this.teamRepository.findByMember(
+                  application.applicantUserId,
+                );
+                if (inTeam) return null;
+                return {
+                  applicationId: application.id,
+                  userId: application.applicantUserId,
+                  fullName: await this.getUserFullName(
+                    application.applicantUserId,
+                  ),
+                };
+              }),
+          )
+        ).filter((item): item is NonNullable<typeof item> => item !== null);
 
-      return {
-        project: {
-          id: project.id,
-          code: project.code,
-          title: project.title,
-          minTeamSize: project.minTeamSize,
-          maxTeamSize: project.maxTeamSize,
-        },
-        team: team ? this.presentTeam(team) : null,
-        eligibleApplications,
-      };
-    });
+        return {
+          project: {
+            id: project.id,
+            code: project.code,
+            title: project.title,
+            minTeamSize: project.minTeamSize,
+            maxTeamSize: project.maxTeamSize,
+          },
+          team: team ? await this.presentTeam(team) : null,
+          eligibleApplications,
+        };
+      }),
+    );
   }
 
-  createTeam(user: JwtPayload, projectId: string, input: CreateTeamDto) {
-    const project = this.assertMentorProject(user, projectId);
+  async createTeam(user: JwtPayload, projectId: string, input: CreateTeamDto) {
+    const project = await this.assertMentorProject(user, projectId);
     if (
       ![
         ProjectStatus.PUBLISHED,
@@ -103,8 +122,10 @@ export class TeamsService {
       });
     }
 
-    const members = input.applicationIds.map((applicationId) =>
-      this.createMemberFromAcceptedApplication(projectId, applicationId),
+    const members = await Promise.all(
+      input.applicationIds.map((applicationId) =>
+        this.createMemberFromAcceptedApplication(projectId, applicationId),
+      ),
     );
     if (new Set(members.map((member) => member.userId)).size !== members.length) {
       throw new ConflictException({
@@ -113,7 +134,9 @@ export class TeamsService {
       });
     }
     for (const member of members) {
-      const existingTeam = this.teamRepository.findByMember(member.userId);
+      const existingTeam = await this.teamRepository.findByMember(
+        member.userId,
+      );
       if (existingTeam) {
         throw new ConflictException({
           code: 'MEMBER_ALREADY_IN_ACTIVE_TEAM',
@@ -121,14 +144,21 @@ export class TeamsService {
         });
       }
     }
-    return this.presentTeam(
-      this.teamRepository.create(projectId, user.sub, members),
+    const created = await this.teamRepository.create(
+      projectId,
+      user.sub,
+      members,
     );
+    return this.presentTeam(created);
   }
 
-  addMember(user: JwtPayload, teamId: string, input: AddTeamMemberDto) {
-    const team = this.getMentorTeam(user, teamId);
-    const project = this.projectRepository.findById(team.projectId);
+  async addMember(
+    user: JwtPayload,
+    teamId: string,
+    input: AddTeamMemberDto,
+  ) {
+    const team = await this.getMentorTeam(user, teamId);
+    const project = await this.projectRepository.findById(team.projectId);
     if (!project) throw new NotFoundException('Không tìm thấy dự án của Team.');
     if (team.status !== 'FORMING') {
       throw new ConflictException({
@@ -148,22 +178,27 @@ export class TeamsService {
         message: 'Team đã đạt quy mô tối đa của dự án.',
       });
     }
-    const member = this.createMemberFromAcceptedApplication(
+    const member = await this.createMemberFromAcceptedApplication(
       team.projectId,
       input.applicationId,
     );
-    if (this.teamRepository.findByMember(member.userId)) {
+    if (await this.teamRepository.findByMember(member.userId)) {
       throw new ConflictException({
         code: 'MEMBER_ALREADY_IN_ACTIVE_TEAM',
         message: 'Một thành viên chỉ được thuộc một Team đang hoạt động.',
       });
     }
-    return this.presentTeam(this.teamRepository.addMember(team, member, user.sub));
+    const updated = await this.teamRepository.addMember(team, member, user.sub);
+    return this.presentTeam(updated);
   }
 
-  removeMember(user: JwtPayload, teamId: string, memberUserId: string) {
-    const team = this.getMentorTeam(user, teamId);
-    const project = this.projectRepository.findById(team.projectId);
+  async removeMember(
+    user: JwtPayload,
+    teamId: string,
+    memberUserId: string,
+  ) {
+    const team = await this.getMentorTeam(user, teamId);
+    const project = await this.projectRepository.findById(team.projectId);
     if (!project) throw new NotFoundException('Không tìm thấy dự án của Team.');
     if (team.status !== 'FORMING') {
       throw new ConflictException({
@@ -177,31 +212,41 @@ export class TeamsService {
         message: 'Không thể giảm Team dưới quy mô tối thiểu của dự án.',
       });
     }
-    return this.presentTeam(
-      this.teamRepository.removeMember(team, memberUserId, user.sub),
+    const updated = await this.teamRepository.removeMember(
+      team,
+      memberUserId,
+      user.sub,
     );
+    return this.presentTeam(updated);
   }
 
-  appointLeader(user: JwtPayload, teamId: string, input: AppointTeamLeaderDto) {
-    const team = this.getMentorTeam(user, teamId);
+  async appointLeader(
+    user: JwtPayload,
+    teamId: string,
+    input: AppointTeamLeaderDto,
+  ) {
+    const team = await this.getMentorTeam(user, teamId);
     if (!input || typeof input.userId !== 'string' || input.userId.length === 0) {
       throw new ConflictException({
         code: 'INVALID_TEAM_LEADER',
         message: 'Cần cung cấp userId của thành viên được bổ nhiệm.',
       });
     }
-    return this.presentTeam(
-      this.teamRepository.appointLeader(team, input.userId, user.sub),
+    const updated = await this.teamRepository.appointLeader(
+      team,
+      input.userId,
+      user.sub,
     );
+    return this.presentTeam(updated);
   }
 
-  getMyTeam(user: JwtPayload) {
-    const team = this.teamRepository.findByMember(user.sub);
+  async getMyTeam(user: JwtPayload) {
+    const team = await this.teamRepository.findByMember(user.sub);
     if (!team) throw new NotFoundException('Bạn chưa thuộc Team nào.');
-    const project = this.projectRepository.findById(team.projectId);
+    const project = await this.projectRepository.findById(team.projectId);
     if (!project) throw new NotFoundException('Không tìm thấy dự án của Team.');
     return {
-      ...this.presentTeam(team),
+      ...(await this.presentTeam(team)),
       project: {
         id: project.id,
         code: project.code,
@@ -210,65 +255,76 @@ export class TeamsService {
     };
   }
 
-  getMentorTeamForProject(user: JwtPayload, projectId: string): TeamEntity {
-    this.assertMentorProject(user, projectId);
-    const team = this.teamRepository.findByProject(projectId);
+  async getMentorTeamForProject(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<TeamEntity> {
+    await this.assertMentorProject(user, projectId);
+    const team = await this.teamRepository.findByProject(projectId);
     if (!team) throw new NotFoundException('Dự án chưa có Team.');
     return team;
   }
 
-  findMentorTeamForProject(user: JwtPayload, projectId: string): TeamEntity | null {
-    this.assertMentorProject(user, projectId);
+  async findMentorTeamForProject(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<TeamEntity | null> {
+    await this.assertMentorProject(user, projectId);
     return this.teamRepository.findByProject(projectId);
   }
 
-  getMentorTeam(user: JwtPayload, teamId: string): TeamEntity {
-    const team = this.teamRepository.findById(teamId);
+  async getMentorTeam(user: JwtPayload, teamId: string): Promise<TeamEntity> {
+    const team = await this.teamRepository.findById(teamId);
     if (!team) throw new NotFoundException('Không tìm thấy Team.');
-    this.assertMentorProject(user, team.projectId);
+    await this.assertMentorProject(user, team.projectId);
     return team;
   }
 
-  getMyTeamEntity(userId: string): TeamEntity {
-    const team = this.teamRepository.findByMember(userId);
+  async getMyTeamEntity(userId: string): Promise<TeamEntity> {
+    const team = await this.teamRepository.findByMember(userId);
     if (!team) throw new NotFoundException('Bạn chưa thuộc Team nào.');
     return team;
   }
 
-  getAssignedMentorUserId(projectId: string): string {
-    const assignment = this.mentorAssignmentRepository.findByProject(projectId);
+  async getAssignedMentorUserId(projectId: string): Promise<string> {
+    const assignment =
+      await this.mentorAssignmentRepository.findByProject(projectId);
     if (!assignment) throw new NotFoundException('Dự án chưa được phân công Mentor.');
-    if (!this.projectRepository.findById(projectId)) {
+    if (!(await this.projectRepository.findById(projectId))) {
       throw new NotFoundException('Không tìm thấy dự án.');
     }
     return assignment.mentorUserId;
   }
 
-  findTeamForMember(userId: string): TeamEntity | null {
+  async findTeamForMember(userId: string): Promise<TeamEntity | null> {
     return this.teamRepository.findByMember(userId);
   }
 
-  getTeamMemberRole(teamId: string, userId: string): 'MEMBER' | 'LEADER' | null {
-    const team = this.teamRepository.findById(teamId);
+  async getTeamMemberRole(
+    teamId: string,
+    userId: string,
+  ): Promise<'MEMBER' | 'LEADER' | null> {
+    const team = await this.teamRepository.findById(teamId);
     return team?.members.find((member) => member.userId === userId)?.role ?? null;
   }
 
-  assertMentorProject(user: JwtPayload, projectId: string) {
-    const assignment = this.mentorAssignmentRepository.findByProject(projectId);
+  async assertMentorProject(user: JwtPayload, projectId: string) {
+    const assignment =
+      await this.mentorAssignmentRepository.findByProject(projectId);
     if (!assignment) throw new NotFoundException('Dự án chưa được phân công Mentor.');
     if (assignment.mentorUserId !== user.sub) {
       throw new ForbiddenException('Chỉ Mentor được phân công mới được quản lý Team.');
     }
-    const project = this.projectRepository.findById(projectId);
+    const project = await this.projectRepository.findById(projectId);
     if (!project) throw new NotFoundException('Không tìm thấy dự án.');
     return project;
   }
 
-  private createMemberFromAcceptedApplication(
+  private async createMemberFromAcceptedApplication(
     projectId: string,
     applicationId: string,
-  ): TeamMemberEntity {
-    const application = this.applicationRepository.findById(applicationId);
+  ): Promise<TeamMemberEntity> {
+    const application = await this.applicationRepository.findById(applicationId);
     if (
       !application ||
       application.projectId !== projectId ||
@@ -279,7 +335,7 @@ export class TeamsService {
         message: 'Chỉ có thể thêm đơn ACCEPTED thuộc đúng dự án.',
       });
     }
-    this.getUserFullName(application.applicantUserId);
+    await this.getUserFullName(application.applicantUserId);
     return {
       userId: application.applicantUserId,
       applicationId: application.id,
@@ -288,21 +344,25 @@ export class TeamsService {
     };
   }
 
-  private presentTeam(team: TeamEntity) {
+  private async presentTeam(team: TeamEntity) {
+    const membersWithNames = await Promise.all(
+      team.members.map(async (member) => ({
+        ...member,
+        fullName: await this.getUserFullName(member.userId),
+      })),
+    );
+    const history = await this.teamRepository.getHistory(team.id);
     return {
       ...team,
-      members: team.members.map((member) => ({
-        ...member,
-        fullName: this.getUserFullName(member.userId),
-      })),
-      leaderHistory: this.teamRepository
-        .getHistory(team.id)
-        .filter((event) => event.action === 'LEADER_APPOINTED'),
+      members: membersWithNames,
+      leaderHistory: history.filter(
+        (event) => event.action === 'LEADER_APPOINTED',
+      ),
     };
   }
 
-  private getUserFullName(userId: string): string {
-    const user = this.authService.findUserById(userId);
+  private async getUserFullName(userId: string): Promise<string> {
+    const user = await this.authService.findUserById(userId);
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản thành viên.');
     return user.fullName;
   }

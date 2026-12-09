@@ -51,20 +51,20 @@ describe('FinalArchivalService Unit Tests (D22 - Final 22-Day Project Completion
     );
   });
 
-  it('Tổng hợp báo cáo 22 ngày (D1 -> D22) đủ 4 giai đoạn và cho phép SYSTEM_ADMIN cấp Chứng nhận Hoàn thành Dự án D22', () => {
-    const summary = archivalService.getProject22DayMasterSummary(labAdmin);
+  it('Tổng hợp báo cáo 22 ngày (D1 -> D22) đủ 4 giai đoạn và cho phép SYSTEM_ADMIN cấp Chứng nhận Hoàn thành Dự án D22', async () => {
+    const summary = await archivalService.getProject22DayMasterSummary(labAdmin);
     expect(summary.totalDaysCompleted).toBe(22);
     expect(summary.allGatesPassed).toBe(true);
     expect(summary.phases).toHaveLength(4);
 
-    expect(() =>
+    await expect(
       archivalService.issueFinalCompletionCertificate(labAdmin, {
         releaseVersion: 'v1.0.0-final-d22',
         archivalNote: 'Lab Admin thử cấp chứng nhận hoàn thành dự án D22.',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    const cert = archivalService.issueFinalCompletionCertificate(sysAdmin, {
+    const cert = await archivalService.issueFinalCompletionCertificate(sysAdmin, {
       releaseVersion: 'v1.0.0-final-d22',
       archivalNote:
         'Chính thức nghiệm thu hoàn thành toàn bộ 22 ngày dự án LabOdc và lưu trữ hồ sơ vận hành.',
@@ -78,18 +78,18 @@ describe('FinalArchivalService Unit Tests (D22 - Final 22-Day Project Completion
     expect(cert.totalDaysCompleted).toBe(22);
   });
 
-  it('Chặn cấp Chứng nhận Hoàn thành Dự án D22 nếu có vi phạm SLA P95 (409 Conflict)', () => {
+  it('Chặn cấp Chứng nhận Hoàn thành Dự án D22 nếu có vi phạm SLA P95 (409 Conflict)', async () => {
     readinessService.recordSlaBenchmark(sysAdmin, {
       endpointCategory: 'STANDARD_API',
       endpointPath: '/api/v1/projects/public',
       observedP95Ms: 850,
     });
 
-    expect(() =>
+    await expect(
       archivalService.issueFinalCompletionCertificate(sysAdmin, {
         releaseVersion: 'v1.0.0-final-d22',
         archivalNote: 'Thử cấp chứng nhận D22 khi SLA vi phạm ngưỡng.',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 });

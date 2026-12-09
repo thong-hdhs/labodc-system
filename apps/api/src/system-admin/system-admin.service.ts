@@ -1,15 +1,22 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { ProjectStatus, UserRole, UserStatus } from '@labodc/shared-types';
-import { AuthService, AuditLogEntry } from '../auth/auth.service';
+import { AuditLogEntry, AuthService } from '../auth/auth.service';
 import { EnterpriseProfileRepository } from '../enterprise/enterprise-profile.repository';
 import { EnterpriseVerificationStatus } from '../enterprise/enterprise-profile.types';
-import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 import { PaymentsSpikeService } from '../payments/payments-spike.service';
 import { PaymentOrderStatus } from '../payments/payos-spike.types';
+import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 
 export interface SystemHealthStatusDto {
   status: 'UP';
   service: 'labodc-api';
+  database: 'CONNECTED' | 'NOT_CONFIGURED';
   sprintGate: 'D10_MVP_GATE_1';
   paymentMode: 'SANDBOX' | 'PRODUCTION';
   uptimeSeconds: number;
@@ -54,12 +61,31 @@ export class SystemAdminService {
     private readonly enterpriseRepository: EnterpriseProfileRepository,
     private readonly projectRepository: ProjectProposalRepository,
     private readonly paymentsSpikeService: PaymentsSpikeService,
+    @Optional()
+    @InjectDataSource()
+    private readonly dataSource?: DataSource,
   ) {}
 
-  getHealthStatus(): SystemHealthStatusDto {
+  async getHealthStatus(): Promise<SystemHealthStatusDto> {
+    let database: 'CONNECTED' | 'NOT_CONFIGURED' = 'NOT_CONFIGURED';
+    if (this.dataSource) {
+      try {
+        await this.dataSource.query('SELECT 1');
+        database = 'CONNECTED';
+      } catch {
+        throw new ServiceUnavailableException({
+          status: 'DOWN',
+          service: 'labodc-api',
+          database: 'DISCONNECTED',
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
     return {
       status: 'UP',
       service: 'labodc-api',
+      database,
       sprintGate: 'D10_MVP_GATE_1',
       paymentMode: this.paymentsSpikeService.getPaymentMode(),
       uptimeSeconds: Math.floor(process.uptime()),
@@ -67,16 +93,18 @@ export class SystemAdminService {
     };
   }
 
-  getMvpGateSummary(actorUserId: string): MvpGateSummaryDto {
-    const enterprises = this.enterpriseRepository.findAll();
-    const projects = this.projectRepository.findAll();
-    const orders = this.paymentsSpikeService.listOrdersForProject({
-      sub: actorUserId,
-      email: 'sysadmin@labodc.uth.edu.vn',
-      role: UserRole.SYSTEM_ADMIN,
-      status: UserStatus.ACTIVE,
-    });
-    const auditLogs = this.authService.getAuditLogs();
+  async getMvpGateSummary(actorUserId: string): Promise<MvpGateSummaryDto> {
+    const [enterprises, projects, orders, auditLogs] = await Promise.all([
+      this.enterpriseRepository.findAll(),
+      this.projectRepository.findAll(),
+      this.paymentsSpikeService.listOrdersForProject({
+        sub: actorUserId,
+        email: 'sysadmin@labodc.uth.edu.vn',
+        role: UserRole.SYSTEM_ADMIN,
+        status: UserStatus.ACTIVE,
+      }),
+      this.authService.getAuditLogs(),
+    ]);
 
     const paidOrders = orders.filter(
       (o) => o.status === PaymentOrderStatus.PAID,
@@ -87,7 +115,7 @@ export class SystemAdminService {
 
     return {
       gateCode: 'GATE_D10_SPRINT_1',
-      health: this.getHealthStatus(),
+      health: await this.getHealthStatus(),
       enterprises: {
         total: enterprises.length,
         verified: enterprises.filter(
@@ -135,7 +163,7 @@ export class SystemAdminService {
     };
   }
 
-  getSystemAuditLogs(): AuditLogEntry[] {
+  async getSystemAuditLogs(): Promise<AuditLogEntry[]> {
     return this.authService.getAuditLogs();
   }
 }

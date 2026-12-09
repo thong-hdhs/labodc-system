@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface ParityStatusDto {
   statusCode: string;
@@ -25,7 +26,7 @@ export function MobileEvaluationBridgeD26Panel() {
     try {
       setError(null);
       const res = await fetch(
-        '/api/v1/system-admin/mobile-eval-bridge/parity-status',
+        `${API_BASE}/system-admin/mobile-eval-bridge/parity-status`,
         { headers },
       );
       if (res.ok) {
@@ -48,7 +49,7 @@ export function MobileEvaluationBridgeD26Panel() {
     try {
       setError(null);
       const reconRes = await fetch(
-        '/api/v1/system-admin/mobile-eval-bridge/reconcile-payout',
+        `${API_BASE}/system-admin/mobile-eval-bridge/reconcile-payout`,
         {
           method: 'POST',
           headers,
@@ -78,7 +79,7 @@ export function MobileEvaluationBridgeD26Panel() {
 
       if (user?.role === 'SYSTEM_ADMIN') {
         await fetch(
-          '/api/v1/system-admin/mobile-eval-bridge/gate-d26-signoff',
+          `${API_BASE}/system-admin/mobile-eval-bridge/gate-d26-signoff`,
           {
             method: 'POST',
             headers,

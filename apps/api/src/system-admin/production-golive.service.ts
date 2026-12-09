@@ -4,11 +4,14 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
 import { ReleaseHandoverService } from './release-handover.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   CreateSprint3GateD21SignoffDto,
   ExecuteSmokeTestRunDto,
@@ -19,7 +22,7 @@ import {
 } from './production-golive.types';
 
 @Injectable()
-export class ProductionGoliveService {
+export class ProductionGoliveService implements OnModuleInit {
   private readonly smokeRuns: SmokeTestRunEntity[] = [];
   private smokeSequence = 1;
   private gateD21Signoff: Sprint3GateD21SignoffEntity | null = null;
@@ -28,7 +31,24 @@ export class ProductionGoliveService {
     private readonly financeEscrowService: FinanceEscrowService,
     private readonly productionReadinessService: ProductionReadinessService,
     private readonly releaseHandoverService: ReleaseHandoverService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const [runs, signoffs] = await Promise.all([
+      this.recordStore.listByKind<SmokeTestRunEntity>('GOLIVE_SMOKE_RUN'),
+      this.recordStore.listByKind<Sprint3GateD21SignoffEntity>(
+        'GOLIVE_D21_SIGNOFF',
+      ),
+    ]);
+    this.smokeRuns.push(...runs);
+    this.smokeSequence = this.smokeRuns.length + 1;
+    if (signoffs.length > 0) {
+      this.gateD21Signoff = signoffs[signoffs.length - 1];
+    }
+  }
 
   verifyMobileCompanionContract(
     user: JwtPayload,
@@ -67,7 +87,7 @@ export class ProductionGoliveService {
         mobileSourceFile:
           'apps/mobile/lib/features/talent/talent_repository.dart',
         method: 'GET',
-        endpointPath: '/api/v1/talent/profile/me',
+        endpointPath: '/api/v1/talent/me/profile',
         requiresBearerToken: true,
         expectedStatus: 200,
         contractCompatible: true,
@@ -77,7 +97,7 @@ export class ProductionGoliveService {
         mobileSourceFile:
           'apps/mobile/lib/features/talent/talent_repository.dart',
         method: 'PUT',
-        endpointPath: '/api/v1/talent/profile/me',
+        endpointPath: '/api/v1/talent/me/profile',
         requiresBearerToken: true,
         expectedStatus: 200,
         contractCompatible: true,
@@ -99,10 +119,10 @@ export class ProductionGoliveService {
     };
   }
 
-  executePostDeploySmokeSuite(
+  async executePostDeploySmokeSuite(
     user: JwtPayload,
     dto: ExecuteSmokeTestRunDto,
-  ): SmokeTestRunEntity {
+  ): Promise<SmokeTestRunEntity> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -118,8 +138,8 @@ export class ProductionGoliveService {
       );
     }
 
-    const probes = this.productionReadinessService.getSystemProbes();
-    const recon = this.financeEscrowService.getGlobalReconciliationSummary(user);
+    const probes = await this.productionReadinessService.getSystemProbes();
+    const recon = await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const mobileContract = this.verifyMobileCompanionContract(user);
 
     const checks: SmokeCheckItemDto[] = [
@@ -197,6 +217,7 @@ export class ProductionGoliveService {
     };
 
     this.smokeRuns.push(run);
+    await this.recordStore?.append('GOLIVE_SMOKE_RUN', run);
     return run;
   }
 
@@ -212,10 +233,10 @@ export class ProductionGoliveService {
     return this.smokeRuns;
   }
 
-  signOffSprint3GateD21(
+  async signOffSprint3GateD21(
     user: JwtPayload,
     dto: CreateSprint3GateD21SignoffDto,
-  ): Sprint3GateD21SignoffEntity {
+  ): Promise<Sprint3GateD21SignoffEntity> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có thẩm quyền ký Biên bản Đóng Cổng Sprint 3 Gate D21.',
@@ -255,7 +276,7 @@ export class ProductionGoliveService {
       });
     }
 
-    const gateD20 = this.releaseHandoverService.getFinalGateD20Summary(user);
+    const gateD20 = await this.releaseHandoverService.getFinalGateD20Summary(user);
     const handoverCode =
       gateD20.latestHandoverPackage?.handoverCode || 'HANDOVER-D20-DEFAULT';
 
@@ -276,6 +297,7 @@ export class ProductionGoliveService {
     };
 
     this.gateD21Signoff = signoff;
+    await this.recordStore?.append('GOLIVE_D21_SIGNOFF', signoff);
     return signoff;
   }
 

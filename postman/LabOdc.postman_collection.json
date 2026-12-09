@@ -1,0 +1,1745 @@
+{
+  "info": {
+    "name": "LabOdc E2E Real PostgreSQL + TypeORM Test Suite",
+    "description": "Bộ kiểm thử E2E thực tế trên Docker + PostgreSQL + TypeORM (có thể bấm Run Collection lặp lại nhiều lần trên DB thật).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01. Health, Real Registration & Auth (PostgreSQL)",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/health"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const suffix = String(Date.now()).slice(-6);",
+                  "pm.environment.set(\"dynamicTaxCode\", \"0319\" + suffix);",
+                  "pm.environment.set(\"dynamicStudentId1\", \"2251\" + suffix + \"1\");",
+                  "pm.environment.set(\"dynamicStudentId2\", \"2251\" + suffix + \"2\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"API status UP\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"UP\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Real Enterprise Account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"enterprise.{{$timestamp}}@smartport.vn\",\n  \"password\": \"RealUser@2026!\",\n  \"fullName\": \"Công ty Cổ phần SmartPort UTH\",\n  \"role\": \"ENTERPRISE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Registered real ENTERPRISE in PostgreSQL\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"enterpriseToken\", pm.response.json().accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Real Talent Leader Account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"leader.{{$timestamp}}@student.uth.edu.vn\",\n  \"password\": \"RealUser@2026!\",\n  \"fullName\": \"Trần Văn Talent Leader\",\n  \"role\": \"TALENT_LEADER\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Registered real TALENT_LEADER in PostgreSQL\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const data = pm.response.json();",
+                  "  pm.environment.set(\"leaderToken\", data.accessToken);",
+                  "  pm.environment.set(\"leaderUserId\", data.user.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Real Talent Account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"talent.{{$timestamp}}@student.uth.edu.vn\",\n  \"password\": \"RealUser@2026!\",\n  \"fullName\": \"Lê Thị Talent\",\n  \"role\": \"TALENT\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Registered real TALENT in PostgreSQL\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const data = pm.response.json();",
+                  "  pm.environment.set(\"talentToken\", data.accessToken);",
+                  "  pm.environment.set(\"talentRefreshToken\", data.refreshToken);",
+                  "  pm.environment.set(\"talentUserId\", data.user.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh Talent Access Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{talentRefreshToken}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Refreshed TALENT token 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.environment.set(\"talentToken\", data.accessToken);",
+                  "  pm.environment.set(\"talentRefreshToken\", data.refreshToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login System Admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"sysadmin@labodc.uth.edu.vn\",\n  \"password\": \"{{defaultPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login SYSADMIN 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set(\"sysAdminToken\", pm.response.json().accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Lab Admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"labadmin@labodc.uth.edu.vn\",\n  \"password\": \"{{defaultPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login LAB_ADMIN 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set(\"labAdminToken\", pm.response.json().accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Mentor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"mentor@labodc.uth.edu.vn\",\n  \"password\": \"{{defaultPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login MENTOR 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.environment.set(\"mentorToken\", data.accessToken);",
+                  "  pm.environment.set(\"mentorUserId\", data.user.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Locked Account Rejected (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"locked@student.uth.edu.vn\",\n  \"password\": \"{{defaultPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Locked account returns 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02. Talent Profile (PostgreSQL)",
+      "item": [
+        {
+          "name": "Save Talent Profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/me/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"studentId\": \"{{dynamicStudentId1}}\",\n  \"fullName\": \"Lê Thị Talent\",\n  \"faculty\": \"Công nghệ thông tin\",\n  \"major\": \"Kỹ thuật phần mềm\",\n  \"cohort\": \"K2022\",\n  \"bio\": \"Fullstack NestJS, React, PostgreSQL & Docker.\",\n  \"skills\": [\n    \"NestJS\",\n    \"React\",\n    \"PostgreSQL\",\n    \"Docker\"\n  ],\n  \"certifications\": [\n    \"AWS Cloud Practitioner\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Saved Talent profile\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Talent Profile (Verify TypeORM Update)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/me/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"studentId\": \"{{dynamicStudentId1}}\",\n  \"fullName\": \"Lê Thị Talent\",\n  \"faculty\": \"Công nghệ thông tin\",\n  \"major\": \"Kỹ thuật phần mềm\",\n  \"cohort\": \"K2022\",\n  \"bio\": \"Fullstack NestJS, TypeORM, React, PostgreSQL & Docker (Updated).\",\n  \"skills\": [\n    \"NestJS\",\n    \"TypeORM\",\n    \"React\",\n    \"PostgreSQL\",\n    \"Docker\"\n  ],\n  \"certifications\": [\n    \"AWS Cloud Practitioner\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Updated Talent profile cleanly\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save Talent Leader Profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{leaderToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/me/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"studentId\": \"{{dynamicStudentId2}}\",\n  \"fullName\": \"Trần Văn Talent Leader\",\n  \"faculty\": \"Công nghệ thông tin\",\n  \"major\": \"Hệ thống thông tin\",\n  \"cohort\": \"K2022\",\n  \"bio\": \"Team Leader & Backend Architect.\",\n  \"skills\": [\n    \"NestJS\",\n    \"TypeORM\",\n    \"PostgreSQL\",\n    \"Docker\"\n  ],\n  \"certifications\": [\n    \"Scrum Fundamentals\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Saved Leader profile\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Talent Profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/me/profile"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Fetched Talent profile from Postgres\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().skills).to.include(\"TypeORM\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03. Enterprise KYC & Project Proposal",
+      "item": [
+        {
+          "name": "Upsert Enterprise KYC Profile",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/enterprises/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Công ty Cổ phần Công nghệ UTH SmartPort\",\n  \"taxCode\": \"{{dynamicTaxCode}}\",\n  \"industry\": \"Smart Logistics & Port Automation\",\n  \"address\": \"02 Võ Oanh, Bình Thạnh, TP.HCM\",\n  \"website\": \"https://smartport.vn\",\n  \"description\": \"Đối tác doanh nghiệp tài trợ dự án thực chiến LabOdc.\",\n  \"representativeName\": \"Nguyễn Minh Giám Đốc\",\n  \"contactEmail\": \"director@smartport.vn\",\n  \"contactPhone\": \"0901234567\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Enterprise profile saved\", () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "  pm.environment.set(\"enterpriseProfileId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lab Admin Verify Enterprise KYC",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{labAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/enterprises/{{enterpriseProfileId}}/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"VERIFIED\",\n  \"note\": \"Đã xác thực mã số thuế doanh nghiệp hợp lệ.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Enterprise VERIFIED\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().verificationStatus).to.eql(\"VERIFIED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Draft Project Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/projects/proposals",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Nền tảng Điều phối Container Cảng Thông minh UTH\",\n  \"summary\": \"Hệ thống theo dõi container và tối ưu bãi cảng theo thời gian thực.\",\n  \"description\": \"Phát triển Backend NestJS + TypeORM PostgreSQL, React Dashboard và Mobile App cho điều độ viên.\",\n  \"deliverables\": \"Source code, Docker Compose, Swagger OpenAPI, bộ test E2E.\",\n  \"requiredSkills\": [\n    \"NestJS\",\n    \"React\",\n    \"PostgreSQL\",\n    \"Docker\"\n  ],\n  \"minTeamSize\": 2,\n  \"maxTeamSize\": 5,\n  \"durationWeeks\": 10,\n  \"budgetAmount\": 50000003,\n  \"requiresInterview\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Draft proposal created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"projectId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit Proposal for Lab Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/projects/proposals/{{projectId}}/submit"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Proposal SUBMITTED\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"SUBMITTED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lab Admin Approve Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{labAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/lab-admin/proposals/{{projectId}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reviewNote\": \"Đề xuất đạt chuẩn đào tạo thực chiến UTH.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Proposal APPROVED\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"APPROVED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lab Admin Publish Project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{labAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/lab-admin/projects/{{projectId}}/publish",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"registrationCloseAt\": \"2027-06-30T23:59:59.000Z\",\n  \"note\": \"Công bố mở nhận đơn ứng tuyển.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Project PUBLISHED\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"PUBLISHED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Discovery Published Projects",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/talent/discovery/projects?skill=PostgreSQL"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Discovery returns published project\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().items.length).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04. Mentor Invitation & Applications",
+      "item": [
+        {
+          "name": "Lab Admin Invite Mentor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{labAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/lab-admin/projects/{{projectId}}/mentor-invitations",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mentorUserId\": \"{{mentorUserId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Mentor invited\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"invitationId\", pm.response.json().invitation.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Accept Invitation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/me/invitations/{{invitationId}}/accept"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Mentor accepted invitation\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"ACCEPTED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Submit Application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/applications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Talent applied\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"talentApplicationId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Leader Submit Application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{leaderToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/applications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Leader applied\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"leaderApplicationId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Start Review (Talent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/applications/{{talentApplicationId}}/start-review"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Talent UNDER_REVIEW\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Accept Talent Application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/applications/{{talentApplicationId}}/decision",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACCEPTED\",\n  \"internalNote\": \"Kỹ năng phù hợp.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Talent ACCEPTED\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Start Review (Leader)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/applications/{{leaderApplicationId}}/start-review"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Leader UNDER_REVIEW\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Accept Leader Application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/applications/{{leaderApplicationId}}/decision",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACCEPTED\",\n  \"internalNote\": \"Đủ năng lực làm Team Leader.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Leader ACCEPTED\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05. Team, Tasks & Submissions",
+      "item": [
+        {
+          "name": "Mentor Create Team",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/projects/{{projectId}}/team",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"applicationIds\": [\n    \"{{talentApplicationId}}\",\n    \"{{leaderApplicationId}}\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Team created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"teamId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Appoint Team Leader",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/teams/{{teamId}}/leader",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{leaderUserId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Team ACTIVE with Leader\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"ACTIVE\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Create Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/projects/{{projectId}}/tasks",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Xây dựng API & TypeORM Entities cho Module Container\",\n  \"description\": \"Thiết kế đầy đủ entity, controller và kiểm thử trên Postgres thật.\",\n  \"dueAt\": \"2027-02-15T17:00:00.000Z\",\n  \"templateId\": \"TASK-PLAN\",\n  \"templateVersion\": \"1.0.0-demo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"taskId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leader Assign Task to Talent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{leaderToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/me/team/tasks/{{taskId}}/assignment",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignmentType\": \"INDIVIDUAL\",\n  \"userId\": \"{{talentUserId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task ASSIGNED\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Start Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/tasks/{{taskId}}/start"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task IN_PROGRESS\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Submit Task Deliverable",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/tasks/{{taskId}}/submissions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Hoàn thành API, TypeORM mapping và pass toàn bộ integration tests.\",\n  \"templateVersion\": \"1.0.0-demo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task SUBMITTED_FOR_REVIEW\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Approve Task Submission",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/tasks/{{taskId}}/review",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"APPROVE\",\n  \"note\": \"Đạt chất lượng tốt.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task COMPLETED\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"COMPLETED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06. Reports & Talent Evaluation (D27)",
+      "item": [
+        {
+          "name": "Leader Create Team Progress Report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{leaderToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/me/reports",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"periodType\": \"MONTH\",\n  \"periodStart\": \"2026-12-01\",\n  \"periodEnd\": \"2026-12-31\",\n  \"summary\": \"Hoàn thành toàn bộ mục tiêu kỹ thuật tháng 12 trên PostgreSQL thật.\",\n  \"progress\": \"Đã bàn giao module Core API, TypeORM, Swagger và Docker.\",\n  \"blockers\": \"\",\n  \"nextSteps\": \"Nghiệm thu cột mốc tài chính với Doanh nghiệp.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Report DRAFT created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"reportId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leader Submit Report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{leaderToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/reports/{{reportId}}/submit"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Report SUBMITTED\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Start Report Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/reports/{{reportId}}/start-review"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Report IN_REVIEW\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Approve Report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/reports/{{reportId}}/approve"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Report APPROVED\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Create Talent Evaluation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/projects/{{projectId}}/evaluations",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectUserId\": \"{{talentUserId}}\",\n  \"periodStart\": \"2026-12-01\",\n  \"periodEnd\": \"2026-12-31\",\n  \"criteria\": [\n    {\n      \"criterion\": \"Kỹ năng Backend & CSDL\",\n      \"feedback\": \"Thiết kế TypeORM và xử lý truy vấn chuẩn.\"\n    },\n    {\n      \"criterion\": \"Tinh thần trách nhiệm\",\n      \"feedback\": \"Chủ động, bàn giao đúng cam kết.\"\n    }\n  ],\n  \"overallFeedback\": \"Đánh giá xuất sắc trong kỳ 1.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Evaluation DRAFT created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"evaluationId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Finalize Evaluation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/mentor/evaluations/{{evaluationId}}/finalize"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Evaluation FINAL\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Acknowledge Evaluation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/evaluations/{{evaluationId}}/acknowledge"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Evaluation acknowledged\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Talent Submit Candidate Feedback",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{talentToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/talent/evaluations/{{evaluationId}}/feedback",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"feedback\": \"Em cảm ơn thầy đã hướng dẫn tận tình trong suốt dự án ạ!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Candidate feedback recorded\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().candidateFeedback).to.include(\"cảm ơn\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07. PayOS Escrow, 70-20-10 Split, Payout & Closure",
+      "item": [
+        {
+          "name": "Enterprise Create PayOS Sandbox Order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"milestoneName\": \"Đợt thanh toán PayOS Spike\",\n  \"amount\": 10000000\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"PayOS order created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"orderCode\", pm.response.json().orderCode);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Simulate Signed PayOS Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/orders/{{orderCode}}/simulate-signed-webhook",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"FT-POSTMAN-001\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Order PAID via HMAC webhook\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().orderStatus).to.eql(\"PAID\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Milestone Escrow (50,000,003 VND)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/milestones",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"title\": \"Cột mốc Toàn trình — Bàn giao Hệ thống SmartPort\",\n  \"description\": \"Nghiệm thu toàn bộ API, Database, Web Dashboard và tài liệu bàn giao.\",\n  \"amount\": 50000003\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Milestone created\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.environment.set(\"milestoneId\", pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sync PayOS Webhook to Milestone Escrow",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/milestones/{{milestoneId}}/sync-payos-webhook",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"FT-ESCROW-001\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Milestone ESCROW_PAID\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().milestone.status).to.eql(\"ESCROW_PAID\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leader Submit Milestone Deliverable",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{leaderToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/milestones/{{milestoneId}}/submit-deliverable",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deliverableUrl\": \"https://github.com/uth-labodc/smartport/releases/tag/v1.0.0\",\n  \"deliverableNote\": \"Bàn giao toàn bộ sản phẩm cột mốc 1 đã kiểm thử trên Docker.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Milestone SUBMITTED\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Enterprise Accept & Disburse 70/20/10 + Complete Project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/milestones/{{milestoneId}}/accept-and-split",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reviewNote\": \"Nghiệm thu hoàn tất, đồng ý giải ngân 70/20/10 và đóng dự án.\",\n  \"markProjectCompleted\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Disbursed 70/20/10 invariant holds\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.splitBreakdown.invariantHold).to.eql(true);",
+                  "  pm.expect(body.projectStatus).to.eql(\"COMPLETED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mentor Distribute Team 70% Pool",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{mentorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/milestones/{{milestoneId}}/distribute-team-pool",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"members\": [\n    {\n      \"memberUserId\": \"{{leaderUserId}}\",\n      \"memberName\": \"Trần Văn Talent Leader\",\n      \"memberRole\": \"TALENT_LEADER\",\n      \"contributionPercentage\": 55\n    },\n    {\n      \"memberUserId\": \"{{talentUserId}}\",\n      \"memberName\": \"Lê Thị Talent\",\n      \"memberRole\": \"TALENT\",\n      \"contributionPercentage\": 45\n    }\n  ],\n  \"note\": \"Phân bổ theo đóng góp thực tế được ghi nhận.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Team 70% distributed\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lab Admin Execute Bank Payout Orders",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{labAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/milestones/{{milestoneId}}/execute-payouts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bankTransferRefPrefix\": \"VCB-UTH-2026\",\n  \"note\": \"Chi trả ủy nhiệm chi.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"3 payout orders executed\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Enterprise Sign Project Closure Dossier",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{enterpriseToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/projects/{{projectId}}/closure-dossier",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"satisfactionScore\": 5,\n  \"wouldSponsorAgain\": true,\n  \"feedbackSummary\": \"Nhóm sinh viên UTH và Mentor làm việc chuyên nghiệp, sản phẩm chạy tốt trên Docker.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Closure dossier signed\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08. System Admin & Audit Verification",
+      "item": [
+        {
+          "name": "Get MVP Gate Summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sysAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/system-admin/mvp-gate-summary"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"MVP Gate Summary 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Global Reconciliation Summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sysAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments/reconciliation/summary"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Global Ledger Invariant Holds\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().invariantHold).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Security Auth Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sysAdminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/system-admin/audit-logs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Audit logs persisted\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -60,24 +60,24 @@ export class ProjectsService {
     private readonly enterpriseRepository: EnterpriseProfileRepository,
   ) {}
 
-  createDraftProposal(
+  async createDraftProposal(
     user: JwtPayload,
     dto: CreateProjectProposalDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     if (user.role !== UserRole.ENTERPRISE) {
       throw new ForbiddenException(
         'Chỉ tài khoản Doanh nghiệp (ENTERPRISE) mới được phép tạo đề xuất dự án.',
       );
     }
 
-    if (!dto.title || dto.title.trim().length < 5) {
+    if (!dto || typeof dto !== 'object' || !dto.title || dto.title.trim().length < 5) {
       throw new BadRequestException(
         'Tiêu đề đề xuất dự án (title) bắt buộc và tối thiểu 5 ký tự.',
       );
     }
     this.validateInterviewRequirement(dto.requiresInterview);
 
-    const enterpriseProfile = this.enterpriseRepository.findByOwnerUserId(
+    const enterpriseProfile = await this.enterpriseRepository.findByOwnerUserId(
       user.sub,
     );
 
@@ -89,12 +89,12 @@ export class ProjectsService {
     });
   }
 
-  updateProposal(
+  async updateProposal(
     user: JwtPayload,
     proposalId: string,
     dto: UpdateProjectProposalDto,
-  ): ProjectProposalEntity {
-    const proposal = this.proposalRepository.findById(proposalId);
+  ): Promise<ProjectProposalEntity> {
+    const proposal = await this.proposalRepository.findById(proposalId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${proposalId}.`);
     }
@@ -115,6 +115,10 @@ export class ProjectsService {
       });
     }
 
+    if (!dto || typeof dto !== 'object') {
+      throw new BadRequestException('Dữ liệu cập nhật đề xuất không hợp lệ.');
+    }
+
     if (dto.title !== undefined && dto.title.trim().length < 5) {
       throw new BadRequestException(
         'Tiêu đề đề xuất dự án (title) bắt buộc và tối thiểu 5 ký tự.',
@@ -122,11 +126,11 @@ export class ProjectsService {
     }
     this.validateInterviewRequirement(dto.requiresInterview);
 
-    const enterpriseProfile = this.enterpriseRepository.findByOwnerUserId(
+    const enterpriseProfile = await this.enterpriseRepository.findByOwnerUserId(
       user.sub,
     );
 
-    const updated = this.proposalRepository.updateDraftContent(
+    const updated = await this.proposalRepository.updateDraftContent(
       proposalId,
       dto,
       enterpriseProfile
@@ -195,11 +199,11 @@ export class ProjectsService {
     }
   }
 
-  submitProposal(
+  async submitProposal(
     user: JwtPayload,
     proposalId: string,
-  ): ProjectProposalEntity {
-    const proposal = this.proposalRepository.findById(proposalId);
+  ): Promise<ProjectProposalEntity> {
+    const proposal = await this.proposalRepository.findById(proposalId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${proposalId}.`);
     }
@@ -220,7 +224,7 @@ export class ProjectsService {
       });
     }
 
-    const enterpriseProfile = this.enterpriseRepository.findByOwnerUserId(
+    const enterpriseProfile = await this.enterpriseRepository.findByOwnerUserId(
       user.sub,
     );
     if (
@@ -248,8 +252,8 @@ export class ProjectsService {
       updatedAt: now,
     };
 
-    const saved = this.proposalRepository.saveEntity(submittedEntity);
-    this.proposalRepository.appendAuditLog({
+    const saved = await this.proposalRepository.saveEntity(submittedEntity);
+    await this.proposalRepository.appendAuditLog({
       projectId: saved.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -265,7 +269,7 @@ export class ProjectsService {
     return saved;
   }
 
-  listMyProposals(user: JwtPayload): ProjectProposalEntity[] {
+  async listMyProposals(user: JwtPayload): Promise<ProjectProposalEntity[]> {
     if (user.role !== UserRole.ENTERPRISE) {
       throw new ForbiddenException(
         'Chỉ tài khoản Doanh nghiệp mới dùng được danh sách đề xuất cá nhân.',
@@ -274,14 +278,14 @@ export class ProjectsService {
     return this.proposalRepository.findByOwnerUserId(user.sub);
   }
 
-  getProposalDetail(
+  async getProposalDetail(
     user: JwtPayload,
     proposalId: string,
-  ): {
+  ): Promise<{
     proposal: ProjectProposalEntity;
     auditLogs: ProjectAuditLogEntity[];
-  } {
-    const proposal = this.proposalRepository.findById(proposalId);
+  }> {
+    const proposal = await this.proposalRepository.findById(proposalId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${proposalId}.`);
     }
@@ -296,14 +300,14 @@ export class ProjectsService {
 
     return {
       proposal,
-      auditLogs: this.proposalRepository.getAuditLogs(proposalId),
+      auditLogs: await this.proposalRepository.getAuditLogs(proposalId),
     };
   }
 
-  listPublicPublishedProjects(
+  async listPublicPublishedProjects(
     filter?: PublicProjectFilterQuery,
-  ): PublicProjectSummaryDto[] {
-    let published = this.proposalRepository.findAll(ProjectStatus.PUBLISHED);
+  ): Promise<PublicProjectSummaryDto[]> {
+    let published = await this.proposalRepository.findAll(ProjectStatus.PUBLISHED);
 
     if (filter?.keyword && filter.keyword.trim()) {
       const kw = filter.keyword.trim().toLowerCase();
@@ -343,8 +347,8 @@ export class ProjectsService {
     }));
   }
 
-  getPublicProjectById(projectId: string) {
-    const proposal = this.proposalRepository.findById(projectId);
+  async getPublicProjectById(projectId: string) {
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal || proposal.status !== ProjectStatus.PUBLISHED) {
       throw new NotFoundException(
         `Dự án ${projectId} không tồn tại hoặc hiện không ở trạng thái công bố (PUBLISHED).`,
@@ -374,18 +378,18 @@ export class ProjectsService {
     };
   }
 
-  getProjectInterviewRequirement(projectId: string): boolean {
-    const project = this.proposalRepository.findById(projectId);
+  async getProjectInterviewRequirement(projectId: string): Promise<boolean> {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
     return project.requiresInterview;
   }
 
-  checkRecruitmentEligibility(
+  async checkRecruitmentEligibility(
     projectId: string,
-  ): ProjectRecruitmentEligibilityDto {
-    const proposal = this.proposalRepository.findById(projectId);
+  ): Promise<ProjectRecruitmentEligibilityDto> {
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -453,31 +457,30 @@ export class ProjectsService {
     }
   }
 
-  /**
-   * Shared Read Helper cho ApplicationsService của Sinh viên B (REQ-TAL-03)
-   */
-  getApplicationProjectSummary(
+  async getApplicationProjectSummary(
     projectId: string,
-  ): Pick<
-    ProjectProposalEntity,
-    | 'id'
-    | 'code'
-    | 'enterpriseId'
-    | 'companyName'
-    | 'title'
-    | 'summary'
-    | 'requiredSkills'
-    | 'minTeamSize'
-    | 'maxTeamSize'
-    | 'durationWeeks'
-    | 'budgetAmount'
-    | 'currency'
-    | 'status'
-    | 'registrationOpenAt'
-    | 'registrationCloseAt'
-    | 'publishedAt'
+  ): Promise<
+    Pick<
+      ProjectProposalEntity,
+      | 'id'
+      | 'code'
+      | 'enterpriseId'
+      | 'companyName'
+      | 'title'
+      | 'summary'
+      | 'requiredSkills'
+      | 'minTeamSize'
+      | 'maxTeamSize'
+      | 'durationWeeks'
+      | 'budgetAmount'
+      | 'currency'
+      | 'status'
+      | 'registrationOpenAt'
+      | 'registrationCloseAt'
+      | 'publishedAt'
+    >
   > {
-    const item = this.proposalRepository.findById(projectId);
+    const item = await this.proposalRepository.findById(projectId);
     if (!item) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -502,21 +505,18 @@ export class ProjectsService {
     };
   }
 
-  /**
-   * REQ-ENT-03 (Ngày D11): Doanh nghiệp tạo yêu cầu Đổi phạm vi (SCOPE_CHANGE) hoặc Hủy dự án (CANCEL)
-   */
-  createChangeRequest(
+  async createChangeRequest(
     user: JwtPayload,
     projectId: string,
     dto: CreateProjectChangeRequestDto,
-  ): ProjectChangeRequestEntity {
+  ): Promise<ProjectChangeRequestEntity> {
     if (user.role !== UserRole.ENTERPRISE) {
       throw new ForbiddenException(
         'Chỉ tài khoản Doanh nghiệp (ENTERPRISE) mới có quyền gửi yêu cầu đổi phạm vi hoặc hủy dự án.',
       );
     }
 
-    const project = this.proposalRepository.findById(projectId);
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -528,8 +528,10 @@ export class ProjectsService {
     }
 
     if (
-      dto.requestType !== ChangeRequestType.SCOPE_CHANGE &&
-      dto.requestType !== ChangeRequestType.CANCEL
+      !dto ||
+      typeof dto !== 'object' ||
+      (dto.requestType !== ChangeRequestType.SCOPE_CHANGE &&
+        dto.requestType !== ChangeRequestType.CANCEL)
     ) {
       throw new BadRequestException(
         'Loại yêu cầu (requestType) phải là SCOPE_CHANGE hoặc CANCEL.',
@@ -556,9 +558,9 @@ export class ProjectsService {
       });
     }
 
-    const existingPending = this.proposalRepository
-      .findChangeRequestsByProjectId(projectId)
-      .find((cr) => cr.status === ChangeRequestStatus.PENDING_APPROVAL);
+    const existingPending = (
+      await this.proposalRepository.findChangeRequestsByProjectId(projectId)
+    ).find((cr) => cr.status === ChangeRequestStatus.PENDING_APPROVAL);
 
     if (existingPending) {
       throw new ConflictException({
@@ -612,13 +614,13 @@ export class ProjectsService {
       }
     }
 
-    const created = this.proposalRepository.createChangeRequest({
+    const created = await this.proposalRepository.createChangeRequest({
       project,
       enterpriseUserId: user.sub,
       dto,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -634,11 +636,12 @@ export class ProjectsService {
     return created;
   }
 
-  withdrawChangeRequest(
+  async withdrawChangeRequest(
     user: JwtPayload,
     requestId: string,
-  ): ProjectChangeRequestEntity {
-    const reqEntity = this.proposalRepository.findChangeRequestById(requestId);
+  ): Promise<ProjectChangeRequestEntity> {
+    const reqEntity =
+      await this.proposalRepository.findChangeRequestById(requestId);
     if (!reqEntity) {
       throw new NotFoundException(
         `Không tìm thấy yêu cầu thay đổi/hủy ${requestId}.`,
@@ -658,14 +661,14 @@ export class ProjectsService {
       });
     }
 
-    const project = this.proposalRepository.findById(reqEntity.projectId);
-    const updated = this.proposalRepository.saveChangeRequest({
+    const project = await this.proposalRepository.findById(reqEntity.projectId);
+    const updated = await this.proposalRepository.saveChangeRequest({
       ...reqEntity,
       status: ChangeRequestStatus.WITHDRAWN,
     });
 
     if (project) {
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -679,7 +682,9 @@ export class ProjectsService {
     return updated;
   }
 
-  listMyChangeRequests(user: JwtPayload): ProjectChangeRequestEntity[] {
+  async listMyChangeRequests(
+    user: JwtPayload,
+  ): Promise<ProjectChangeRequestEntity[]> {
     if (user.role !== UserRole.ENTERPRISE) {
       throw new ForbiddenException(
         'Chỉ tài khoản Doanh nghiệp mới được truy vấn danh sách yêu cầu thay đổi/hủy cá nhân.',
@@ -688,11 +693,11 @@ export class ProjectsService {
     return this.proposalRepository.findChangeRequestsByOwner(user.sub);
   }
 
-  listProjectChangeRequests(
+  async listProjectChangeRequests(
     user: JwtPayload,
     projectId: string,
-  ): ProjectChangeRequestEntity[] {
-    const project = this.proposalRepository.findById(projectId);
+  ): Promise<ProjectChangeRequestEntity[]> {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }

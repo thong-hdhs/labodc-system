@@ -27,6 +27,7 @@ export class TeamPayoutController {
     UserRole.MENTOR,
     UserRole.LAB_ADMIN,
     UserRole.SYSTEM_ADMIN,
+    UserRole.TALENT,
     UserRole.TALENT_LEADER,
   )
   @HttpCode(HttpStatus.OK)

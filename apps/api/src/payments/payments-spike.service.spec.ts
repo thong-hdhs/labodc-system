@@ -16,11 +16,11 @@ describe('PaymentsSpikeService Unit Tests (D9 - PayOS Sandbox & Webhook HMAC Spi
     status: UserStatus.ACTIVE,
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     projectRepository = new ProjectProposalRepository();
     service = new PaymentsSpikeService(projectRepository);
 
-    const draft = projectRepository.createDraft({
+    const draft = await projectRepository.createDraft({
       ownerUserId: enterpriseA.sub,
       enterpriseId: 'ent-profile-1',
       companyName: 'Công ty Cổ phần Phần mềm UTH',
@@ -32,8 +32,8 @@ describe('PaymentsSpikeService Unit Tests (D9 - PayOS Sandbox & Webhook HMAC Spi
     projectId = draft.id;
   });
 
-  it('Tạo lệnh thanh toán PayOS Sandbox ở trạng thái PENDING_PAYMENT và không cho phép Client Redirect tự chuyển sang PAID', () => {
-    const order = service.createSandboxPaymentOrder(enterpriseA, {
+  it('Tạo lệnh thanh toán PayOS Sandbox ở trạng thái PENDING_PAYMENT và không cho phép Client Redirect tự chuyển sang PAID', async () => {
+    const order = await service.createSandboxPaymentOrder(enterpriseA, {
       projectId,
       milestoneName: 'Đợt 1 - Khởi động dự án',
       amount: 15000000,
@@ -43,48 +43,50 @@ describe('PaymentsSpikeService Unit Tests (D9 - PayOS Sandbox & Webhook HMAC Spi
     expect(order.status).toBe(PaymentOrderStatus.PENDING_PAYMENT);
     expect(order.signature).toHaveLength(64);
 
-    const redirectCheck = service.checkClientRedirectReturn(order.orderCode);
+    const redirectCheck = await service.checkClientRedirectReturn(
+      order.orderCode,
+    );
     expect(redirectCheck.status).toBe(PaymentOrderStatus.PENDING_PAYMENT);
     expect(redirectCheck.trustedSource).toBe('WEBHOOK_ONLY');
   });
 
-  it('Chặn Webhook có chữ ký HMAC-SHA256 giả mạo (400 Bad Request)', () => {
-    const order = service.createSandboxPaymentOrder(enterpriseA, {
+  it('Chặn Webhook có chữ ký HMAC-SHA256 giả mạo (400 Bad Request)', async () => {
+    const order = await service.createSandboxPaymentOrder(enterpriseA, {
       projectId,
       milestoneName: 'Đợt 1',
       amount: 15000000,
     });
 
-    const validPayload = service.buildSignedSandboxWebhookPayload(
+    const validPayload = await service.buildSignedSandboxWebhookPayload(
       order.orderCode,
     );
 
-    expect(() =>
+    await expect(
       service.handlePayosWebhook({
         ...validPayload,
-        signature: '0000000000000000000000000000000000000000000000000000000000000000',
+        signature:
+          '0000000000000000000000000000000000000000000000000000000000000000',
       }),
-    ).toThrow(BadRequestException);
+    ).rejects.toThrow(BadRequestException);
   });
 
-  it('Xử lý Webhook hợp lệ chuyển đơn sang PAID và đảm bảo tính Idempotent khi nhận trùng Webhook lần 2', () => {
-    const order = service.createSandboxPaymentOrder(enterpriseA, {
+  it('Xử lý Webhook hợp lệ chuyển đơn sang PAID và đảm bảo tính Idempotent khi nhận trùng Webhook lần 2', async () => {
+    const order = await service.createSandboxPaymentOrder(enterpriseA, {
       projectId,
       milestoneName: 'Đợt 1',
       amount: 15000000,
     });
 
-    const signedWebhook = service.buildSignedSandboxWebhookPayload(
+    const signedWebhook = await service.buildSignedSandboxWebhookPayload(
       order.orderCode,
       'FT26306888888',
     );
 
-    const firstCall = service.handlePayosWebhook(signedWebhook);
+    const firstCall = await service.handlePayosWebhook(signedWebhook);
     expect(firstCall.idempotentReplay).toBe(false);
     expect(firstCall.orderStatus).toBe(PaymentOrderStatus.PAID);
 
-    // Gọi lặp lần 2 cùng payload (Replay Attack / Network Retry)
-    const secondCall = service.handlePayosWebhook(signedWebhook);
+    const secondCall = await service.handlePayosWebhook(signedWebhook);
     expect(secondCall.idempotentReplay).toBe(true);
     expect(secondCall.webhookEventId).toBe(firstCall.webhookEventId);
     expect(secondCall.orderStatus).toBe(PaymentOrderStatus.PAID);

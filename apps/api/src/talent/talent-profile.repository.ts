@@ -1,5 +1,7 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Injectable, Optional } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { TalentProfileOrmEntity } from '../database/entities/talent.entities';
 import {
   PortfolioItem,
   TalentProfile,
@@ -11,56 +13,49 @@ export const TALENT_PROFILE_REPOSITORY = Symbol('TALENT_PROFILE_REPOSITORY');
 export interface TalentProfileRepository {
   findByUserId(userId: string): Promise<TalentProfile | null>;
   findByStudentId(studentId: string): Promise<TalentProfile | null>;
-  save(userId: string, email: string, input: UpdateTalentProfileInput): Promise<TalentProfile>;
-  addPortfolioItem(userId: string, item: PortfolioItem): Promise<TalentProfile | null>;
-  setAvatarFileId(userId: string, fileId: string): Promise<TalentProfile | null>;
-}
-
-interface TalentProfileRow {
-  user_id: string;
-  email: string;
-  avatar_file_id?: string | null;
-  student_id: string;
-  full_name: string;
-  faculty: string | null;
-  major: string | null;
-  cohort: string | null;
-  bio: string | null;
-  skills: string[];
-  certifications: string[];
-  portfolio_items: PortfolioItem[];
-  created_at: Date;
-  updated_at: Date;
+  save(
+    userId: string,
+    email: string,
+    input: UpdateTalentProfileInput,
+  ): Promise<TalentProfile>;
+  addPortfolioItem(
+    userId: string,
+    item: PortfolioItem,
+  ): Promise<TalentProfile | null>;
+  setAvatarFileId(
+    userId: string,
+    fileId: string,
+  ): Promise<TalentProfile | null>;
 }
 
 @Injectable()
-export class PostgresTalentProfileRepository
-  implements TalentProfileRepository, OnModuleDestroy
-{
-  private readonly pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-  });
+export class PostgresTalentProfileRepository implements TalentProfileRepository {
+  private readonly memoryProfiles = new Map<string, TalentProfile>();
+
+  constructor(
+    @Optional()
+    @InjectRepository(TalentProfileOrmEntity)
+    private readonly ormRepo?: Repository<TalentProfileOrmEntity>,
+  ) {}
 
   async findByUserId(userId: string): Promise<TalentProfile | null> {
-    const result = await this.pool.query<TalentProfileRow>(
-      `SELECT tp.*, u.email
-       FROM talent_profiles tp
-       JOIN users u ON u.id = tp.user_id
-       WHERE tp.user_id = $1`,
-      [userId],
-    );
-    return result.rows[0] ? this.toProfile(result.rows[0]) : null;
+    if (!this.ormRepo) {
+      return this.memoryProfiles.get(userId) ?? null;
+    }
+    const row = await this.ormRepo.findOne({ where: { userId } });
+    return row ? this.toProfile(row) : null;
   }
 
   async findByStudentId(studentId: string): Promise<TalentProfile | null> {
-    const result = await this.pool.query<TalentProfileRow>(
-      `SELECT tp.*, u.email
-       FROM talent_profiles tp
-       JOIN users u ON u.id = tp.user_id
-       WHERE tp.student_id = $1`,
-      [studentId],
-    );
-    return result.rows[0] ? this.toProfile(result.rows[0]) : null;
+    if (!this.ormRepo) {
+      return (
+        [...this.memoryProfiles.values()].find(
+          (profile) => profile.studentId === studentId,
+        ) ?? null
+      );
+    }
+    const row = await this.ormRepo.findOne({ where: { studentId } });
+    return row ? this.toProfile(row) : null;
   }
 
   async save(
@@ -68,116 +63,127 @@ export class PostgresTalentProfileRepository
     email: string,
     input: UpdateTalentProfileInput,
   ): Promise<TalentProfile> {
-    const result = await this.pool.query<TalentProfileRow>(
-      `INSERT INTO talent_profiles (
-         user_id, student_id, full_name, faculty, major, cohort, bio, skills, certifications
-       )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
-       ON CONFLICT (user_id) DO UPDATE SET
-         student_id = EXCLUDED.student_id,
-         full_name = EXCLUDED.full_name,
-         faculty = EXCLUDED.faculty,
-         major = EXCLUDED.major,
-         cohort = EXCLUDED.cohort,
-         bio = EXCLUDED.bio,
-         skills = EXCLUDED.skills,
-         certifications = EXCLUDED.certifications,
-         updated_at = NOW()
-       RETURNING
-         user_id, $10::text AS email, avatar_file_id, student_id, full_name, faculty, major, cohort, bio,
-         skills, certifications, portfolio_items, created_at, updated_at`,
-      [
+    if (!this.ormRepo) {
+      const existing = this.memoryProfiles.get(userId);
+      const now = new Date().toISOString();
+      const profile: TalentProfile = {
         userId,
-        input.studentId,
-        input.fullName,
-        input.faculty ?? null,
-        input.major ?? null,
-        input.cohort ?? null,
-        input.bio ?? null,
-        JSON.stringify(input.skills ?? []),
-        JSON.stringify(input.certifications ?? []),
         email,
-      ],
-    );
-    return this.toProfile(result.rows[0]);
+        avatarFileId: existing?.avatarFileId ?? null,
+        studentId: input.studentId,
+        fullName: input.fullName,
+        faculty: input.faculty ?? null,
+        major: input.major ?? null,
+        cohort: input.cohort ?? null,
+        bio: input.bio ?? null,
+        skills: input.skills ?? [],
+        certifications: input.certifications ?? [],
+        portfolioItems: existing?.portfolioItems ?? [],
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      this.memoryProfiles.set(userId, profile);
+      return profile;
+    }
+
+    const existing = await this.ormRepo.findOne({ where: { userId } });
+    const entity = this.ormRepo.create({
+      userId,
+      email,
+      avatarFileId: existing?.avatarFileId ?? null,
+      studentId: input.studentId,
+      fullName: input.fullName,
+      faculty: input.faculty ?? null,
+      major: input.major ?? null,
+      cohort: input.cohort ?? null,
+      bio: input.bio ?? null,
+      skills: input.skills ?? [],
+      certifications: input.certifications ?? [],
+      portfolioItems: existing?.portfolioItems ?? [],
+    });
+    await this.ormRepo.save(entity);
+    const reloaded = await this.ormRepo.findOneByOrFail({ userId });
+    return this.toProfile(reloaded);
   }
 
   async addPortfolioItem(
     userId: string,
     item: PortfolioItem,
   ): Promise<TalentProfile | null> {
-    const result = await this.pool.query<TalentProfileRow>(
-      `UPDATE talent_profiles AS tp
-       SET portfolio_items = CASE
-             WHEN EXISTS (
-               SELECT 1
-               FROM jsonb_array_elements(tp.portfolio_items) AS existing
-               WHERE existing->>'id' = ($2::jsonb -> 0 ->> 'id')
-             ) THEN tp.portfolio_items
-             ELSE tp.portfolio_items || $2::jsonb
-           END,
-           updated_at = NOW()
-       WHERE tp.user_id = $1
-       RETURNING
-         tp.user_id,
-         (SELECT u.email FROM users u WHERE u.id = tp.user_id) AS email,
-         tp.student_id, tp.full_name, tp.faculty, tp.major, tp.cohort, tp.bio,
-         tp.skills, tp.certifications, tp.portfolio_items, tp.created_at, tp.updated_at`,
-      [userId, JSON.stringify([item])],
-    );
-    return result.rows[0] ? this.toProfile(result.rows[0]) : null;
+    if (!this.ormRepo) {
+      const existing = this.memoryProfiles.get(userId);
+      if (!existing) return null;
+      if (existing.portfolioItems.some((entry) => entry.id === item.id)) {
+        return existing;
+      }
+      const updated: TalentProfile = {
+        ...existing,
+        portfolioItems: [...existing.portfolioItems, item],
+        updatedAt: new Date().toISOString(),
+      };
+      this.memoryProfiles.set(userId, updated);
+      return updated;
+    }
+
+    const existing = await this.ormRepo.findOne({ where: { userId } });
+    if (!existing) return null;
+    if (!existing.portfolioItems.some((entry) => entry.id === item.id)) {
+      existing.portfolioItems = [...existing.portfolioItems, item];
+    }
+    const saved = await this.ormRepo.save(existing);
+    return this.toProfile(saved);
   }
 
   async setAvatarFileId(
     userId: string,
     fileId: string,
   ): Promise<TalentProfile | null> {
-    const result = await this.pool.query<TalentProfileRow>(
-      `UPDATE talent_profiles AS tp
-       SET avatar_file_id = $2, updated_at = NOW()
-       WHERE tp.user_id = $1
-       RETURNING
-         tp.user_id,
-         (SELECT u.email FROM users u WHERE u.id = tp.user_id) AS email,
-         tp.avatar_file_id, tp.student_id, tp.full_name, tp.faculty, tp.major,
-         tp.cohort, tp.bio, tp.skills, tp.certifications, tp.portfolio_items,
-         tp.created_at, tp.updated_at`,
-      [userId, fileId],
-    );
-    return result.rows[0] ? this.toProfile(result.rows[0]) : null;
+    if (!this.ormRepo) {
+      const existing = this.memoryProfiles.get(userId);
+      if (!existing) return null;
+      const updated: TalentProfile = {
+        ...existing,
+        avatarFileId: fileId,
+        updatedAt: new Date().toISOString(),
+      };
+      this.memoryProfiles.set(userId, updated);
+      return updated;
+    }
+
+    const existing = await this.ormRepo.findOne({ where: { userId } });
+    if (!existing) return null;
+    existing.avatarFileId = fileId;
+    const saved = await this.ormRepo.save(existing);
+    return this.toProfile(saved);
   }
 
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
-  }
-
-  private toProfile(row: TalentProfileRow): TalentProfile {
+  private toProfile(row: TalentProfileOrmEntity): TalentProfile {
     return {
-      userId: row.user_id,
+      userId: row.userId,
       email: row.email,
-      avatarFileId: row.avatar_file_id ?? null,
-      studentId: row.student_id,
-      fullName: row.full_name,
+      avatarFileId: row.avatarFileId ?? null,
+      studentId: row.studentId,
+      fullName: row.fullName,
       faculty: row.faculty,
       major: row.major,
       cohort: row.cohort,
       bio: row.bio,
-      skills: row.skills,
-      certifications: row.certifications,
-      portfolioItems: row.portfolio_items,
-      createdAt: row.created_at.toISOString(),
-      updatedAt: row.updated_at.toISOString(),
+      skills: row.skills ?? [],
+      certifications: row.certifications ?? [],
+      portfolioItems: row.portfolioItems ?? [],
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
     };
   }
 }
 
 export function isProfileStudentIdConflict(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === '23505' &&
-    'constraint' in error &&
-    error.constraint === 'talent_profiles_student_id_key'
-  );
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as {
+    code?: string;
+    constraint?: string;
+    driverError?: { code?: string; constraint?: string };
+  };
+  const code = candidate.driverError?.code ?? candidate.code;
+  return code === '23505';
 }

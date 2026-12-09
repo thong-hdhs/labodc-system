@@ -4,12 +4,19 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
+import {
+  FinancialDisputeTicketOrmEntity,
+  ProjectClosureDossierOrmEntity,
+} from '../database/entities/payments.entities';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 import { FinanceEscrowService } from './finance-escrow.service';
 import { MilestoneEscrowStatus } from './finance-escrow.types';
-import { ProjectSettlementService } from './project-settlement.service';
 import {
   CreateFinancialDisputeDto,
   CreateProjectClosureDossierDto,
@@ -19,6 +26,7 @@ import {
   ProjectClosureDossierEntity,
   ResolveFinancialDisputeDto,
 } from './financial-closure.types';
+import { ProjectSettlementService } from './project-settlement.service';
 
 @Injectable()
 export class FinancialClosureService {
@@ -37,12 +45,18 @@ export class FinancialClosureService {
     private readonly proposalRepository: ProjectProposalRepository,
     private readonly financeEscrowService: FinanceEscrowService,
     private readonly projectSettlementService: ProjectSettlementService,
+    @Optional()
+    @InjectRepository(FinancialDisputeTicketOrmEntity)
+    private readonly disputeRepo?: Repository<FinancialDisputeTicketOrmEntity>,
+    @Optional()
+    @InjectRepository(ProjectClosureDossierOrmEntity)
+    private readonly dossierRepo?: Repository<ProjectClosureDossierOrmEntity>,
   ) {}
 
-  raiseFinancialDispute(
+  async raiseFinancialDispute(
     user: JwtPayload,
     dto: CreateFinancialDisputeDto,
-  ): FinancialDisputeTicketEntity {
+  ): Promise<FinancialDisputeTicketEntity> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.TALENT_LEADER &&
@@ -54,7 +68,11 @@ export class FinancialClosureService {
       );
     }
 
-    const project = this.proposalRepository.findById(dto.projectId);
+    if (!dto || typeof dto !== 'object' || !dto.projectId) {
+      throw new BadRequestException('projectId là bắt buộc.');
+    }
+
+    const project = await this.proposalRepository.findById(dto.projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${dto.projectId}.`);
     }
@@ -80,7 +98,7 @@ export class FinancialClosureService {
       role: UserRole.SYSTEM_ADMIN,
       status: user.status,
     };
-    const ledger = this.financeEscrowService.getProjectFinanceLedger(
+    const ledger = await this.financeEscrowService.getProjectFinanceLedger(
       sysReader,
       project.id,
     );
@@ -101,7 +119,7 @@ export class FinancialClosureService {
       });
     }
 
-    const existingOpen = Array.from(this.disputesById.values()).find(
+    const existingOpen = (await this.findDisputesByProject(project.id)).find(
       (d) =>
         d.milestoneId === milestone.id &&
         d.status === FinancialDisputeStatus.OPEN,
@@ -113,50 +131,69 @@ export class FinancialClosureService {
       });
     }
 
-    const seq = this.disputeSequence++;
-    const id = `disp-${String(seq).padStart(4, '0')}`;
-    const code = `DSP-2026-${String(seq).padStart(3, '0')}`;
-    const now = new Date().toISOString();
+    let ticket: FinancialDisputeTicketEntity;
+    if (!this.disputeRepo) {
+      const seq = this.disputeSequence++;
+      const id = `disp-${String(seq).padStart(4, '0')}`;
+      const code = `DSP-2026-${String(seq).padStart(3, '0')}`;
+      ticket = {
+        id,
+        code,
+        projectId: project.id,
+        milestoneId: milestone.id,
+        raisedByUserId: user.sub,
+        raisedByRole: user.role,
+        reason: dto.reason.trim(),
+        evidenceUrl: dto.evidenceUrl?.trim() || null,
+        status: FinancialDisputeStatus.OPEN,
+        resolutionNote: null,
+        resolvedBy: null,
+        resolvedAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      this.disputesById.set(id, ticket);
+    } else {
+      const code = await this.nextUniqueDisputeCode();
+      const saved = await this.disputeRepo.save(
+        this.disputeRepo.create({
+          id: randomUUID(),
+          code,
+          projectId: project.id,
+          milestoneId: milestone.id,
+          raisedByUserId: user.sub,
+          raisedByRole: user.role,
+          reason: dto.reason.trim(),
+          evidenceUrl: dto.evidenceUrl?.trim() || null,
+          status: FinancialDisputeStatus.OPEN,
+          resolutionNote: null,
+          resolvedBy: null,
+          resolvedAt: null,
+        }),
+      );
+      ticket = this.toDisputeEntity(saved);
+    }
 
-    const ticket: FinancialDisputeTicketEntity = {
-      id,
-      code,
-      projectId: project.id,
-      milestoneId: milestone.id,
-      raisedByUserId: user.sub,
-      raisedByRole: user.role,
-      reason: dto.reason.trim(),
-      evidenceUrl: dto.evidenceUrl?.trim() || null,
-      status: FinancialDisputeStatus.OPEN,
-      resolutionNote: null,
-      resolvedBy: null,
-      resolvedAt: null,
-      createdAt: now,
-    };
-
-    this.disputesById.set(id, ticket);
-
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
       action: 'OPEN_FINANCIAL_DISPUTE',
       fromStatus: project.status,
       toStatus: project.status,
-      reasonNote: `[${code}] Khiếu nại cột mốc ${milestone.id}: ${ticket.reason}`,
+      reasonNote: `[${ticket.code}] Khiếu nại cột mốc ${milestone.id}: ${ticket.reason}`,
     });
 
     return ticket;
   }
 
-  resolveFinancialDispute(
+  async resolveFinancialDispute(
     user: JwtPayload,
     disputeId: string,
     dto: ResolveFinancialDisputeDto,
-  ): {
+  ): Promise<{
     dispute: FinancialDisputeTicketEntity;
     milestoneStatusAfterResolution: MilestoneEscrowStatus;
-  } {
+  }> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN
@@ -166,7 +203,7 @@ export class FinancialClosureService {
       );
     }
 
-    const ticket = this.disputesById.get(disputeId);
+    const ticket = await this.findDisputeById(disputeId);
     if (!ticket) {
       throw new NotFoundException(
         `Không tìm thấy phiếu khiếu nại ${disputeId}.`,
@@ -180,7 +217,7 @@ export class FinancialClosureService {
       });
     }
 
-    if (!dto.resolutionNote || dto.resolutionNote.trim().length < 15) {
+    if (!dto || typeof dto !== 'object' || !dto.resolutionNote || dto.resolutionNote.trim().length < 15) {
       throw new BadRequestException(
         'Ghi chú kết luận phân xử (resolutionNote) bắt buộc tối thiểu 15 ký tự.',
       );
@@ -188,22 +225,21 @@ export class FinancialClosureService {
 
     let finalMilestoneStatus: MilestoneEscrowStatus;
 
-    if (
-      dto.decision === FinancialDisputeStatus.RESOLVED_RELEASE_TO_TEAM
-    ) {
-      const released = this.financeEscrowService.acceptAndDisburseMilestone(
-        user,
-        ticket.milestoneId,
-        {
-          reviewNote: `[Phân xử ${ticket.code}] ${dto.resolutionNote.trim()}`,
-          markProjectCompleted: dto.markProjectCompleted,
-        },
-      );
+    if (dto.decision === FinancialDisputeStatus.RESOLVED_RELEASE_TO_TEAM) {
+      const released =
+        await this.financeEscrowService.acceptAndDisburseMilestone(
+          user,
+          ticket.milestoneId,
+          {
+            reviewNote: `[Phân xử ${ticket.code}] ${dto.resolutionNote.trim()}`,
+            markProjectCompleted: dto.markProjectCompleted,
+          },
+        );
       finalMilestoneStatus = released.milestone.status;
     } else if (
       dto.decision === FinancialDisputeStatus.RESOLVED_REFUND_TO_ENTERPRISE
     ) {
-      const refunded = this.financeEscrowService.refundMilestoneEscrow(
+      const refunded = await this.financeEscrowService.refundMilestoneEscrow(
         user,
         ticket.milestoneId,
         {
@@ -212,7 +248,7 @@ export class FinancialClosureService {
       );
       finalMilestoneStatus = refunded.milestone.status;
     } else if (dto.decision === FinancialDisputeStatus.REJECTED) {
-      const ledger = this.financeEscrowService.getProjectFinanceLedger(
+      const ledger = await this.financeEscrowService.getProjectFinanceLedger(
         user,
         ticket.projectId,
       );
@@ -224,20 +260,28 @@ export class FinancialClosureService {
       );
     }
 
-    const now = new Date().toISOString();
-    const updatedTicket: FinancialDisputeTicketEntity = {
-      ...ticket,
-      status: dto.decision,
-      resolutionNote: dto.resolutionNote.trim(),
-      resolvedBy: user.sub,
-      resolvedAt: now,
-    };
+    let updatedTicket: FinancialDisputeTicketEntity;
+    if (!this.disputeRepo) {
+      updatedTicket = {
+        ...ticket,
+        status: dto.decision,
+        resolutionNote: dto.resolutionNote.trim(),
+        resolvedBy: user.sub,
+        resolvedAt: new Date().toISOString(),
+      };
+      this.disputesById.set(ticket.id, updatedTicket);
+    } else {
+      const row = await this.disputeRepo.findOneByOrFail({ id: ticket.id });
+      row.status = dto.decision;
+      row.resolutionNote = dto.resolutionNote.trim();
+      row.resolvedBy = user.sub;
+      row.resolvedAt = new Date();
+      updatedTicket = this.toDisputeEntity(await this.disputeRepo.save(row));
+    }
 
-    this.disputesById.set(ticket.id, updatedTicket);
-
-    const project = this.proposalRepository.findById(ticket.projectId);
+    const project = await this.proposalRepository.findById(ticket.projectId);
     if (project) {
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -254,11 +298,11 @@ export class FinancialClosureService {
     };
   }
 
-  listProjectDisputes(
+  async listProjectDisputes(
     user: JwtPayload,
     projectId: string,
-  ): FinancialDisputeTicketEntity[] {
-    const project = this.proposalRepository.findById(projectId);
+  ): Promise<FinancialDisputeTicketEntity[]> {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -272,16 +316,14 @@ export class FinancialClosureService {
       );
     }
 
-    return Array.from(this.disputesById.values()).filter(
-      (d) => d.projectId === projectId,
-    );
+    return this.findDisputesByProject(projectId);
   }
 
-  createProjectClosureDossier(
+  async createProjectClosureDossier(
     user: JwtPayload,
     projectId: string,
     dto: CreateProjectClosureDossierDto,
-  ): ProjectClosureDossierEntity {
+  ): Promise<ProjectClosureDossierEntity> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -292,7 +334,7 @@ export class FinancialClosureService {
       );
     }
 
-    const project = this.proposalRepository.findById(projectId);
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -306,16 +348,15 @@ export class FinancialClosureService {
       );
     }
 
-    if (this.closureDossiersByProjectId.has(projectId)) {
+    if (await this.findDossierByProject(projectId)) {
       throw new ConflictException({
         code: 'PROJECT_CLOSURE_DOSSIER_ALREADY_EXISTS',
         message: `Dự án ${project.code} đã được ký Hồ sơ Nghiệm thu Đóng Dự án trước đó.`,
       });
     }
 
-    const openDisputes = Array.from(this.disputesById.values()).filter(
-      (d) =>
-        d.projectId === projectId && d.status === FinancialDisputeStatus.OPEN,
+    const openDisputes = (await this.findDisputesByProject(projectId)).filter(
+      (d) => d.status === FinancialDisputeStatus.OPEN,
     );
     if (openDisputes.length > 0) {
       throw new ConflictException({
@@ -324,10 +365,11 @@ export class FinancialClosureService {
       });
     }
 
-    const cert = this.projectSettlementService.getProjectSettlementCertificate(
-      user,
-      projectId,
-    );
+    const cert =
+      await this.projectSettlementService.getProjectSettlementCertificate(
+        user,
+        projectId,
+      );
     if (!cert.isFullySettled) {
       throw new ConflictException({
         code: 'PROJECT_NOT_FULLY_SETTLED',
@@ -336,6 +378,8 @@ export class FinancialClosureService {
     }
 
     if (
+      !dto ||
+      typeof dto !== 'object' ||
       !Number.isInteger(dto.satisfactionScore) ||
       dto.satisfactionScore < 1 ||
       dto.satisfactionScore > 5
@@ -351,33 +395,58 @@ export class FinancialClosureService {
       );
     }
 
-    const seq = this.dossierSequence++;
-    const now = new Date().toISOString();
-    const dossier: ProjectClosureDossierEntity = {
-      id: `clos-${String(seq).padStart(4, '0')}`,
-      dossierCode: `CLS-${project.code}`,
-      projectId: project.id,
-      projectCode: project.code,
-      projectTitle: project.title,
-      projectStatus: project.status,
-      enterpriseUserId: project.ownerUserId,
-      companyName: project.companyName,
-      satisfactionScore: dto.satisfactionScore,
-      wouldSponsorAgain: Boolean(dto.wouldSponsorAgain),
-      feedbackSummary: dto.feedbackSummary.trim(),
-      finalDeliverableArchiveUrl:
-        dto.finalDeliverableArchiveUrl?.trim() || null,
-      totalEscrowDepositedVnd: cert.financialTotals.totalEscrowDepositedVnd,
-      totalDisbursed702010Vnd: cert.financialTotals.totalDisbursedVnd,
-      totalRefundedVnd: cert.financialTotals.totalRefundedVnd,
-      signedOffBy: user.sub,
-      signedOffRole: user.role,
-      signedOffAt: now,
-    };
+    let dossier: ProjectClosureDossierEntity;
+    if (!this.dossierRepo) {
+      const seq = this.dossierSequence++;
+      dossier = {
+        id: `clos-${String(seq).padStart(4, '0')}`,
+        dossierCode: `CLS-${project.code}`,
+        projectId: project.id,
+        projectCode: project.code,
+        projectTitle: project.title,
+        projectStatus: project.status,
+        enterpriseUserId: project.ownerUserId,
+        companyName: project.companyName,
+        satisfactionScore: dto.satisfactionScore,
+        wouldSponsorAgain: Boolean(dto.wouldSponsorAgain),
+        feedbackSummary: dto.feedbackSummary.trim(),
+        finalDeliverableArchiveUrl:
+          dto.finalDeliverableArchiveUrl?.trim() || null,
+        totalEscrowDepositedVnd: cert.financialTotals.totalEscrowDepositedVnd,
+        totalDisbursed702010Vnd: cert.financialTotals.totalDisbursedVnd,
+        totalRefundedVnd: cert.financialTotals.totalRefundedVnd,
+        signedOffBy: user.sub,
+        signedOffRole: user.role,
+        signedOffAt: new Date().toISOString(),
+      };
+      this.closureDossiersByProjectId.set(projectId, dossier);
+    } else {
+      const saved = await this.dossierRepo.save(
+        this.dossierRepo.create({
+          id: randomUUID(),
+          dossierCode: `CLS-${project.code}`,
+          projectId: project.id,
+          projectCode: project.code,
+          projectTitle: project.title,
+          projectStatus: project.status,
+          enterpriseUserId: project.ownerUserId,
+          companyName: project.companyName,
+          satisfactionScore: dto.satisfactionScore,
+          wouldSponsorAgain: Boolean(dto.wouldSponsorAgain),
+          feedbackSummary: dto.feedbackSummary.trim(),
+          finalDeliverableArchiveUrl:
+            dto.finalDeliverableArchiveUrl?.trim() || null,
+          totalEscrowDepositedVnd: cert.financialTotals.totalEscrowDepositedVnd,
+          totalDisbursed702010Vnd: cert.financialTotals.totalDisbursedVnd,
+          totalRefundedVnd: cert.financialTotals.totalRefundedVnd,
+          signedOffBy: user.sub,
+          signedOffRole: user.role,
+        }),
+      );
+      dossier = this.toDossierEntity(saved);
+    }
 
-    this.closureDossiersByProjectId.set(projectId, dossier);
-
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -390,11 +459,11 @@ export class FinancialClosureService {
     return dossier;
   }
 
-  getProjectClosureDossier(
+  async getProjectClosureDossier(
     user: JwtPayload,
     projectId: string,
-  ): ProjectClosureDossierEntity {
-    const project = this.proposalRepository.findById(projectId);
+  ): Promise<ProjectClosureDossierEntity> {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -408,7 +477,7 @@ export class FinancialClosureService {
       );
     }
 
-    const dossier = this.closureDossiersByProjectId.get(projectId);
+    const dossier = await this.findDossierByProject(projectId);
     if (!dossier) {
       throw new NotFoundException(
         `Dự án ${projectId} chưa có Hồ sơ Nghiệm thu Đóng Dự án.`,
@@ -418,9 +487,9 @@ export class FinancialClosureService {
     return dossier;
   }
 
-  getLabFundTransparencyReport(
+  async getLabFundTransparencyReport(
     user: JwtPayload,
-  ): LabFundTransparencyReportDto {
+  ): Promise<LabFundTransparencyReportDto> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN
@@ -431,9 +500,13 @@ export class FinancialClosureService {
     }
 
     const globalRecon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
-    const allDisputes = Array.from(this.disputesById.values());
-    const allDossiers = Array.from(this.closureDossiersByProjectId.values());
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
+    const allDisputes = this.disputeRepo
+      ? (await this.disputeRepo.find()).map((r) => this.toDisputeEntity(r))
+      : Array.from(this.disputesById.values());
+    const allDossiers = this.dossierRepo
+      ? (await this.dossierRepo.find()).map((r) => this.toDossierEntity(r))
+      : Array.from(this.closureDossiersByProjectId.values());
 
     const totalClosedDossiers = allDossiers.length;
     const averageSatisfactionScore =
@@ -488,6 +561,96 @@ export class FinancialClosureService {
         averageSatisfactionScore,
         wouldSponsorAgainRatePercent,
       },
+    };
+  }
+
+  private async findDisputeById(
+    id: string,
+  ): Promise<FinancialDisputeTicketEntity | null> {
+    if (!this.disputeRepo) return this.disputesById.get(id) ?? null;
+    const row = await this.disputeRepo.findOne({ where: { id } });
+    return row ? this.toDisputeEntity(row) : null;
+  }
+
+  private async findDisputesByProject(
+    projectId: string,
+  ): Promise<FinancialDisputeTicketEntity[]> {
+    if (!this.disputeRepo) {
+      return Array.from(this.disputesById.values()).filter(
+        (d) => d.projectId === projectId,
+      );
+    }
+    const rows = await this.disputeRepo.find({
+      where: { projectId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => this.toDisputeEntity(row));
+  }
+
+  private async findDossierByProject(
+    projectId: string,
+  ): Promise<ProjectClosureDossierEntity | null> {
+    if (!this.dossierRepo) {
+      return this.closureDossiersByProjectId.get(projectId) ?? null;
+    }
+    const row = await this.dossierRepo.findOne({ where: { projectId } });
+    return row ? this.toDossierEntity(row) : null;
+  }
+
+  private async nextUniqueDisputeCode(): Promise<string> {
+    let seq = (await this.disputeRepo!.count()) + 1;
+    while (true) {
+      const candidate = `DSP-2026-${String(seq).padStart(3, '0')}`;
+      const existing = await this.disputeRepo!.findOne({
+        where: { code: candidate },
+      });
+      if (!existing) return candidate;
+      seq += 1;
+    }
+  }
+
+  private toDisputeEntity(
+    row: FinancialDisputeTicketOrmEntity,
+  ): FinancialDisputeTicketEntity {
+    return {
+      id: row.id,
+      code: row.code,
+      projectId: row.projectId,
+      milestoneId: row.milestoneId,
+      raisedByUserId: row.raisedByUserId,
+      raisedByRole: row.raisedByRole,
+      reason: row.reason,
+      evidenceUrl: row.evidenceUrl,
+      status: row.status,
+      resolutionNote: row.resolutionNote,
+      resolvedBy: row.resolvedBy,
+      resolvedAt: row.resolvedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  private toDossierEntity(
+    row: ProjectClosureDossierOrmEntity,
+  ): ProjectClosureDossierEntity {
+    return {
+      id: row.id,
+      dossierCode: row.dossierCode,
+      projectId: row.projectId,
+      projectCode: row.projectCode,
+      projectTitle: row.projectTitle,
+      projectStatus: row.projectStatus,
+      enterpriseUserId: row.enterpriseUserId,
+      companyName: row.companyName,
+      satisfactionScore: row.satisfactionScore,
+      wouldSponsorAgain: row.wouldSponsorAgain,
+      feedbackSummary: row.feedbackSummary,
+      finalDeliverableArchiveUrl: row.finalDeliverableArchiveUrl,
+      totalEscrowDepositedVnd: Number(row.totalEscrowDepositedVnd),
+      totalDisbursed702010Vnd: Number(row.totalDisbursed702010Vnd),
+      totalRefundedVnd: Number(row.totalRefundedVnd),
+      signedOffBy: row.signedOffBy,
+      signedOffRole: row.signedOffRole,
+      signedOffAt: row.signedOffAt.toISOString(),
     };
   }
 }

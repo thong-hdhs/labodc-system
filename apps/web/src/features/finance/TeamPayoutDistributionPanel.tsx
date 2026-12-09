@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface MemberAllocationItem {
   id: string;
@@ -37,7 +38,7 @@ export const TeamPayoutDistributionPanel: React.FC<{
   const loadReceipt = async (targetMsId = milestoneId) => {
     if (!accessToken || !targetMsId) return;
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${targetMsId}/financial-receipt`,
+      `${API_BASE}/payments/milestones/${targetMsId}/financial-receipt`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -56,7 +57,7 @@ export const TeamPayoutDistributionPanel: React.FC<{
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/distribute-team-pool`,
+      `${API_BASE}/payments/milestones/${milestoneId}/distribute-team-pool`,
       {
         method: 'POST',
         headers: {
@@ -105,7 +106,7 @@ export const TeamPayoutDistributionPanel: React.FC<{
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/execute-payouts`,
+      `${API_BASE}/payments/milestones/${milestoneId}/execute-payouts`,
       {
         method: 'POST',
         headers: {

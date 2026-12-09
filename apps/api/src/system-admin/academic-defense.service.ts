@@ -4,12 +4,15 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
 import { ReleaseHandoverService } from './release-handover.service';
 import { ProductionGoliveService } from './production-golive.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   AcademicDefenseDossierDto,
   AcademicDefenseVerdictEntity,
@@ -19,7 +22,7 @@ import {
 } from './academic-defense.types';
 
 @Injectable()
-export class AcademicDefenseService {
+export class AcademicDefenseService implements OnModuleInit {
   private readonly ledgerSeals: PermanentLedgerSealEntity[] = [];
   private sealSequence = 1;
   private defenseVerdict: AcademicDefenseVerdictEntity | null = null;
@@ -29,12 +32,29 @@ export class AcademicDefenseService {
     private readonly productionReadinessService: ProductionReadinessService,
     private readonly releaseHandoverService: ReleaseHandoverService,
     private readonly productionGoliveService: ProductionGoliveService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
 
-  sealFinancialLedgerPermanently(
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const [seals, verdicts] = await Promise.all([
+      this.recordStore.listByKind<PermanentLedgerSealEntity>('LEDGER_SEAL'),
+      this.recordStore.listByKind<AcademicDefenseVerdictEntity>(
+        'DEFENSE_VERDICT',
+      ),
+    ]);
+    this.ledgerSeals.push(...seals);
+    this.sealSequence = this.ledgerSeals.length + 1;
+    if (verdicts.length > 0) {
+      this.defenseVerdict = verdicts[verdicts.length - 1];
+    }
+  }
+
+  async sealFinancialLedgerPermanently(
     user: JwtPayload,
     dto: CreatePermanentLedgerSealDto,
-  ): PermanentLedgerSealEntity {
+  ): Promise<PermanentLedgerSealEntity> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -57,7 +77,7 @@ export class AcademicDefenseService {
     }
 
     const recon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
 
     if (!recon.invariantHold) {
       throw new ConflictException({
@@ -90,10 +110,11 @@ export class AcademicDefenseService {
     };
 
     this.ledgerSeals.push(seal);
+    await this.recordStore?.append('LEDGER_SEAL', seal);
     return seal;
   }
 
-  getAcademicDefenseDossier(user: JwtPayload): AcademicDefenseDossierDto {
+  async getAcademicDefenseDossier(user: JwtPayload): Promise<AcademicDefenseDossierDto> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -107,7 +128,7 @@ export class AcademicDefenseService {
       this.releaseHandoverService.getRequirementsTraceabilityMatrix(user);
     const sla = this.productionReadinessService.listSlaBenchmarks(user);
     const recon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const mobileContract =
       this.productionGoliveService.verifyMobileCompanionContract(user);
     const latestSeal =
@@ -205,6 +226,7 @@ export class AcademicDefenseService {
     };
 
     this.defenseVerdict = verdict;
+    void this.recordStore?.append('DEFENSE_VERDICT', verdict);
     return verdict;
   }
 }

@@ -140,12 +140,12 @@ describe('Day 17-18 — Evaluations, contributions and progress reports', () => 
       .expect(200);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     reports.clearAll();
     teams.clearAll();
     assignments.clearAll();
     fileRepository.clearAll();
-    assignments.assign(projectId, mentorId, 'lab-admin');
+    await assignments.assign(projectId, mentorId, 'lab-admin');
     const members: TeamMemberEntity[] = [
       {
         userId: leaderId,
@@ -166,9 +166,9 @@ describe('Day 17-18 — Evaluations, contributions and progress reports', () => 
         joinedAt: new Date().toISOString(),
       },
     ];
-    const team = teams.create(projectId, mentorId, members);
+    const team = await teams.create(projectId, mentorId, members);
     teamId = team.id;
-    teams.appointLeader(team, leaderId, mentorId);
+    await teams.appointLeader(team, leaderId, mentorId);
   });
 
   afterAll(async () => {
@@ -594,9 +594,9 @@ describe('Day 17-18 — Evaluations, contributions and progress reports', () => 
       .set('Authorization', `Bearer ${leaderToken}`)
       .send(allocationInput('2026-11-01', '2026-11-30'))
       .expect(201);
-    const team = teams.findById(teamId);
+    const team = await teams.findById(teamId);
     if (!team) throw new Error('Test Team missing.');
-    teams.removeMember(team, otherTalentId, mentorId);
+    await teams.removeMember(team, otherTalentId, mentorId);
     await request(app.getHttpServer())
       .post(`/api/v1/mentor/allocation-proposals/${stale.body.id}/approve`)
       .set('Authorization', `Bearer ${mentorToken}`)

@@ -3,10 +3,13 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   AdrComplianceItemDto,
   CreateReleaseHandoverPackageDto,
@@ -17,14 +20,26 @@ import {
 } from './release-handover.types';
 
 @Injectable()
-export class ReleaseHandoverService {
+export class ReleaseHandoverService implements OnModuleInit {
   private readonly handoverPackages: ReleaseHandoverPackageEntity[] = [];
   private packageSequence = 1;
 
   constructor(
     private readonly financeEscrowService: FinanceEscrowService,
     private readonly productionReadinessService: ProductionReadinessService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const pkgs =
+      await this.recordStore.listByKind<ReleaseHandoverPackageEntity>(
+        'HANDOVER_PACKAGE',
+      );
+    this.handoverPackages.push(...pkgs);
+    this.packageSequence = this.handoverPackages.length + 1;
+  }
 
   getRequirementsTraceabilityMatrix(
     user: JwtPayload,
@@ -239,10 +254,10 @@ export class ReleaseHandoverService {
     };
   }
 
-  createReleaseHandoverPackage(
+  async createReleaseHandoverPackage(
     user: JwtPayload,
     dto: CreateReleaseHandoverPackageDto,
-  ): ReleaseHandoverPackageEntity {
+  ): Promise<ReleaseHandoverPackageEntity> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có thẩm quyền đóng gói và ký Hồ sơ Bàn giao Phát hành (Release Handover Package).',
@@ -269,7 +284,7 @@ export class ReleaseHandoverService {
       });
     }
 
-    const recon = this.financeEscrowService.getGlobalReconciliationSummary(user);
+    const recon = await this.financeEscrowService.getGlobalReconciliationSummary(user);
     if (!recon.invariantHold) {
       throw new ConflictException({
         code: 'HANDOVER_BLOCKED_BY_LEDGER_IMBALANCE',
@@ -312,6 +327,7 @@ export class ReleaseHandoverService {
     };
 
     this.handoverPackages.push(pkg);
+    await this.recordStore?.append('HANDOVER_PACKAGE', pkg);
     return pkg;
   }
 
@@ -329,7 +345,7 @@ export class ReleaseHandoverService {
     return this.handoverPackages;
   }
 
-  getFinalGateD20Summary(user: JwtPayload): FinalGateD20SummaryDto {
+  async getFinalGateD20Summary(user: JwtPayload): Promise<FinalGateD20SummaryDto> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -340,7 +356,7 @@ export class ReleaseHandoverService {
     }
 
     const rtm = this.getRequirementsTraceabilityMatrix(user);
-    const recon = this.financeEscrowService.getGlobalReconciliationSummary(user);
+    const recon = await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const sla = this.productionReadinessService.listSlaBenchmarks(user);
     const latestPkg =
       this.handoverPackages.length > 0

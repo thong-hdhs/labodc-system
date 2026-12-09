@@ -3,11 +3,14 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { randomUUID } from 'crypto';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   CreateCrossPlatformSyncCheckpointDto,
   CrossPlatformSyncCheckpointEntity,
@@ -16,13 +19,24 @@ import {
 } from './mobile-phase2-sync.types';
 
 @Injectable()
-export class MobilePhase2SyncService {
+export class MobilePhase2SyncService implements OnModuleInit {
   private readonly checkpoints: CrossPlatformSyncCheckpointEntity[] = [];
 
   constructor(
     private readonly financeEscrowService: FinanceEscrowService,
     private readonly productionReadinessService: ProductionReadinessService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const saved =
+      await this.recordStore.listByKind<CrossPlatformSyncCheckpointEntity>(
+        'D25_SYNC_CHECKPOINT',
+      );
+    this.checkpoints.push(...saved);
+  }
 
   getMobilePhase2ContractMatrix(
     user: JwtPayload,
@@ -117,10 +131,10 @@ export class MobilePhase2SyncService {
     };
   }
 
-  createSyncCheckpoint(
+  async createSyncCheckpoint(
     user: JwtPayload,
     dto: CreateCrossPlatformSyncCheckpointDto,
-  ): CrossPlatformSyncCheckpointEntity {
+  ): Promise<CrossPlatformSyncCheckpointEntity> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có quyền ký biên bản đồng bộ đa nền tảng Gate D25',
@@ -128,6 +142,7 @@ export class MobilePhase2SyncService {
     }
 
     if (
+      !dto ||
       !dto.mobileReleaseVersion ||
       dto.mobileReleaseVersion.trim().length < 3
     ) {
@@ -143,7 +158,7 @@ export class MobilePhase2SyncService {
     }
 
     const reconciliation =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     if (!reconciliation.invariantHold) {
       throw new ConflictException(
         'LEDGER_INVARIANT_VIOLATION: Bất biến sổ cái 70/20/10 bị vi phạm, không thể đóng cổng Gate D25',
@@ -179,6 +194,7 @@ export class MobilePhase2SyncService {
     };
 
     this.checkpoints.push(entity);
+    await this.recordStore?.append('D25_SYNC_CHECKPOINT', entity);
     return entity;
   }
 

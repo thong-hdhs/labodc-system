@@ -21,6 +21,10 @@ export class EnterpriseService {
   constructor(private readonly repository: EnterpriseProfileRepository) {}
 
   private validateUpsertPayload(dto: UpsertEnterpriseProfileDto): void {
+    if (!dto || typeof dto !== 'object') {
+      throw new BadRequestException('Dữ liệu hồ sơ doanh nghiệp không hợp lệ.');
+    }
+
     if (!dto.companyName || dto.companyName.trim().length < 3) {
       throw new BadRequestException(
         'Tên pháp nhân công ty (companyName) bắt buộc và tối thiểu 3 ký tự.',
@@ -58,10 +62,10 @@ export class EnterpriseService {
     }
   }
 
-  upsertMyProfile(
+  async upsertMyProfile(
     user: JwtPayload,
     dto: UpsertEnterpriseProfileDto,
-  ): EnterpriseProfileEntity {
+  ): Promise<EnterpriseProfileEntity> {
     if (user.role !== UserRole.ENTERPRISE) {
       throw new ForbiddenException(
         'Chỉ tài khoản vai trò ENTERPRISE mới được phép tạo/cập nhật hồ sơ doanh nghiệp.',
@@ -70,8 +74,8 @@ export class EnterpriseService {
 
     this.validateUpsertPayload(dto);
 
-    const existingForOwner = this.repository.findByOwnerUserId(user.sub);
-    const existingByTaxCode = this.repository.findByTaxCode(dto.taxCode);
+    const existingForOwner = await this.repository.findByOwnerUserId(user.sub);
+    const existingByTaxCode = await this.repository.findByTaxCode(dto.taxCode);
 
     if (
       existingByTaxCode &&
@@ -86,20 +90,23 @@ export class EnterpriseService {
       return this.repository.create(user.sub, dto);
     }
 
-    const updated = this.repository.update(existingForOwner.id, dto);
+    const updated = await this.repository.update(existingForOwner.id, dto);
     return updated!;
   }
 
-  getMyProfile(user: JwtPayload): EnterpriseProfileEntity {
-    const profile = this.repository.findByOwnerUserId(user.sub);
+  async getMyProfile(user: JwtPayload): Promise<EnterpriseProfileEntity> {
+    const profile = await this.repository.findByOwnerUserId(user.sub);
     if (!profile) {
       throw new NotFoundException('Doanh nghiệp chưa khởi tạo hồ sơ pháp nhân.');
     }
     return profile;
   }
 
-  getProfileById(user: JwtPayload, profileId: string): EnterpriseProfileEntity {
-    const profile = this.repository.findById(profileId);
+  async getProfileById(
+    user: JwtPayload,
+    profileId: string,
+  ): Promise<EnterpriseProfileEntity> {
+    const profile = await this.repository.findById(profileId);
     if (!profile) {
       throw new NotFoundException(`Không tìm thấy hồ sơ doanh nghiệp ${profileId}.`);
     }
@@ -115,12 +122,12 @@ export class EnterpriseService {
     return profile;
   }
 
-  updateProfileById(
+  async updateProfileById(
     user: JwtPayload,
     profileId: string,
     dto: UpsertEnterpriseProfileDto,
-  ): EnterpriseProfileEntity {
-    const profile = this.repository.findById(profileId);
+  ): Promise<EnterpriseProfileEntity> {
+    const profile = await this.repository.findById(profileId);
     if (!profile) {
       throw new NotFoundException(`Không tìm thấy hồ sơ doanh nghiệp ${profileId}.`);
     }
@@ -133,17 +140,17 @@ export class EnterpriseService {
 
     this.validateUpsertPayload(dto);
 
-    const existingByTaxCode = this.repository.findByTaxCode(dto.taxCode);
+    const existingByTaxCode = await this.repository.findByTaxCode(dto.taxCode);
     if (existingByTaxCode && existingByTaxCode.id !== profile.id) {
       throw new ConflictException(
         `Mã số thuế ${dto.taxCode.trim()} đã được sử dụng bởi doanh nghiệp khác.`,
       );
     }
 
-    return this.repository.update(profile.id, dto)!;
+    return (await this.repository.update(profile.id, dto))!;
   }
 
-  listAllProfiles(user: JwtPayload): EnterpriseProfileEntity[] {
+  async listAllProfiles(user: JwtPayload): Promise<EnterpriseProfileEntity[]> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN
@@ -155,11 +162,11 @@ export class EnterpriseService {
     return this.repository.findAll();
   }
 
-  verifyEnterpriseProfile(
+  async verifyEnterpriseProfile(
     user: JwtPayload,
     profileId: string,
     dto: VerifyEnterpriseDto,
-  ): EnterpriseProfileEntity {
+  ): Promise<EnterpriseProfileEntity> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN
@@ -169,14 +176,16 @@ export class EnterpriseService {
       );
     }
 
-    const profile = this.repository.findById(profileId);
+    const profile = await this.repository.findById(profileId);
     if (!profile) {
       throw new NotFoundException(`Không tìm thấy hồ sơ doanh nghiệp ${profileId}.`);
     }
 
     if (
-      dto.status !== EnterpriseVerificationStatus.VERIFIED &&
-      dto.status !== EnterpriseVerificationStatus.REJECTED
+      !dto ||
+      typeof dto !== 'object' ||
+      (dto.status !== EnterpriseVerificationStatus.VERIFIED &&
+        dto.status !== EnterpriseVerificationStatus.REJECTED)
     ) {
       throw new BadRequestException(
         'Trạng thái duyệt chỉ chấp nhận VERIFIED hoặc REJECTED.',
@@ -192,11 +201,11 @@ export class EnterpriseService {
       );
     }
 
-    return this.repository.updateVerification(
+    return (await this.repository.updateVerification(
       profile.id,
       dto.status,
       user.sub,
       dto.note,
-    )!;
+    ))!;
   }
 }

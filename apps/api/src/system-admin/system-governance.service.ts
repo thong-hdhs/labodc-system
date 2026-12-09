@@ -3,8 +3,18 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import { JwtPayload, ProjectStatus, UserRole, UserStatus } from '@labodc/shared-types';
+import {
+  SystemGovernanceAccountOrmEntity,
+  SystemGovernanceLogOrmEntity,
+  SystemRuntimeConfigOrmEntity,
+} from '../database/entities/system-admin.entities';
+import { AuthService } from '../auth/auth.service';
 import { EnterpriseProfileRepository } from '../enterprise/enterprise-profile.repository';
 import { EnterpriseVerificationStatus } from '../enterprise/enterprise-profile.types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
@@ -32,6 +42,17 @@ export class SystemGovernanceService {
     private readonly projectRepository: ProjectProposalRepository,
     private readonly paymentsSpikeService: PaymentsSpikeService,
     private readonly financeEscrowService: FinanceEscrowService,
+    @Optional()
+    @InjectRepository(SystemRuntimeConfigOrmEntity)
+    private readonly configRepo?: Repository<SystemRuntimeConfigOrmEntity>,
+    @Optional()
+    @InjectRepository(SystemGovernanceAccountOrmEntity)
+    private readonly accountRepo?: Repository<SystemGovernanceAccountOrmEntity>,
+    @Optional()
+    @InjectRepository(SystemGovernanceLogOrmEntity)
+    private readonly logRepo?: Repository<SystemGovernanceLogOrmEntity>,
+    @Optional()
+    private readonly authService?: AuthService,
   ) {
     this.runtimeConfig = {
       paymentMode: this.paymentsSpikeService.getPaymentMode(),
@@ -57,7 +78,7 @@ export class SystemGovernanceService {
     };
   }
 
-  getRuntimeConfig(user: JwtPayload): SystemRuntimeConfigDto {
+  async getRuntimeConfig(user: JwtPayload): Promise<SystemRuntimeConfigDto> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -66,13 +87,13 @@ export class SystemGovernanceService {
         'Chỉ SYSTEM_ADMIN hoặc LAB_ADMIN mới được xem cấu hình vận hành hệ thống.',
       );
     }
-    return this.runtimeConfig;
+    return this.loadRuntimeConfig();
   }
 
-  updateRuntimeConfig(
+  async updateRuntimeConfig(
     user: JwtPayload,
     dto: UpdateSystemRuntimeConfigDto,
-  ): SystemRuntimeConfigDto {
+  ): Promise<SystemRuntimeConfigDto> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có quyền cập nhật cấu hình vận hành hệ thống.',
@@ -97,10 +118,11 @@ export class SystemGovernanceService {
       });
     }
 
+    const current = await this.loadRuntimeConfig();
     const nextMinWeeks =
-      dto.minDurationWeeks ?? this.runtimeConfig.projectLimits.minDurationWeeks;
+      dto.minDurationWeeks ?? current.projectLimits.minDurationWeeks;
     const nextMaxWeeks =
-      dto.maxDurationWeeks ?? this.runtimeConfig.projectLimits.maxDurationWeeks;
+      dto.maxDurationWeeks ?? current.projectLimits.maxDurationWeeks;
 
     if (
       !Number.isInteger(nextMinWeeks) ||
@@ -115,7 +137,7 @@ export class SystemGovernanceService {
 
     const nextMinReasonLen =
       dto.requireReasonNoteMinLength ??
-      this.runtimeConfig.securityPolicy.requireReasonNoteMinLength;
+      current.securityPolicy.requireReasonNoteMinLength;
     if (!Number.isInteger(nextMinReasonLen) || nextMinReasonLen < 10) {
       throw new BadRequestException(
         'Độ dài tối thiểu của ghi chú lý do xét duyệt (requireReasonNoteMinLength) phải từ 10 ký tự trở lên.',
@@ -123,41 +145,49 @@ export class SystemGovernanceService {
     }
 
     const now = new Date().toISOString();
-    this.runtimeConfig = {
-      ...this.runtimeConfig,
-      paymentMode: dto.paymentMode ?? this.runtimeConfig.paymentMode,
+    const nextConfig: SystemRuntimeConfigDto = {
+      ...current,
+      paymentMode: dto.paymentMode ?? current.paymentMode,
       projectLimits: {
-        ...this.runtimeConfig.projectLimits,
+        ...current.projectLimits,
         minDurationWeeks: nextMinWeeks,
         maxDurationWeeks: nextMaxWeeks,
       },
       securityPolicy: {
-        ...this.runtimeConfig.securityPolicy,
+        ...current.securityPolicy,
         requireReasonNoteMinLength: nextMinReasonLen,
       },
       updatedBy: user.sub,
       updatedAt: now,
     };
 
-    this.governanceLogs.push({
-      id: `gov-log-${String(this.logSequence++).padStart(4, '0')}`,
+    if (this.configRepo) {
+      await this.configRepo.save(
+        this.configRepo.create({
+          key: 'GLOBAL_RUNTIME_CONFIG',
+          value: nextConfig,
+        }),
+      );
+    }
+    this.runtimeConfig = nextConfig;
+
+    await this.recordGovernanceLog({
       actorUserId: user.sub,
       actorRole: user.role,
       action: 'UPDATE_SYSTEM_CONFIG',
       targetType: 'SYSTEM_CONFIG',
       targetId: 'GLOBAL_RUNTIME_CONFIG',
       reasonNote: dto.reasonNote.trim(),
-      createdAt: now,
     });
 
-    return this.runtimeConfig;
+    return nextConfig;
   }
 
-  updateAccountGovernanceStatus(
+  async updateAccountGovernanceStatus(
     user: JwtPayload,
     targetUserId: string,
     dto: UpdateAccountGovernanceStatusDto,
-  ): AccountGovernanceRecordDto {
+  ): Promise<AccountGovernanceRecordDto> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có quyền khóa hoặc mở khóa tài khoản người dùng.',
@@ -168,10 +198,7 @@ export class SystemGovernanceService {
       throw new BadRequestException('Mã tài khoản (targetUserId) không hợp lệ.');
     }
 
-    if (
-      targetUserId === user.sub &&
-      dto.newStatus === UserStatus.LOCKED
-    ) {
+    if (targetUserId === user.sub && dto.newStatus === UserStatus.LOCKED) {
       throw new ConflictException({
         code: 'SELF_LOCK_FORBIDDEN',
         message: 'SYSTEM_ADMIN không được phép tự khóa tài khoản của chính mình.',
@@ -204,10 +231,25 @@ export class SystemGovernanceService {
       updatedAt: now,
     };
 
-    this.accountStates.set(targetUserId, record);
+    if (this.accountRepo) {
+      await this.accountRepo.save(
+        this.accountRepo.create({
+          userId: record.userId,
+          email: record.email,
+          fullName: record.email,
+          role: record.role,
+          status: record.status,
+          lastReason: record.lastReasonNote,
+          updatedBy: record.updatedBy,
+        }),
+      );
+    } else {
+      this.accountStates.set(targetUserId, record);
+    }
 
-    this.governanceLogs.push({
-      id: `gov-log-${String(this.logSequence++).padStart(4, '0')}`,
+    await this.authService?.syncUserGovernanceStatus(targetUserId, dto.newStatus);
+
+    await this.recordGovernanceLog({
       actorUserId: user.sub,
       actorRole: user.role,
       action:
@@ -217,13 +259,14 @@ export class SystemGovernanceService {
       targetType: 'USER_ACCOUNT',
       targetId: targetUserId,
       reasonNote: dto.reasonNote.trim(),
-      createdAt: now,
     });
 
     return record;
   }
 
-  listGovernedAccounts(user: JwtPayload): AccountGovernanceRecordDto[] {
+  async listGovernedAccounts(
+    user: JwtPayload,
+  ): Promise<AccountGovernanceRecordDto[]> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -232,19 +275,56 @@ export class SystemGovernanceService {
         'Chỉ SYSTEM_ADMIN hoặc LAB_ADMIN mới được tra cứu danh sách trạng thái tài khoản.',
       );
     }
-    return Array.from(this.accountStates.values());
+    if (!this.accountRepo) {
+      return Array.from(this.accountStates.values());
+    }
+    const rows = await this.accountRepo.find({ order: { updatedAt: 'DESC' } });
+    return rows.map((row) => ({
+      userId: row.userId,
+      email: row.email,
+      role: row.role,
+      status: row.status,
+      lastReasonNote: row.lastReason ?? '',
+      updatedBy: row.updatedBy,
+      updatedAt: row.updatedAt.toISOString(),
+    }));
   }
 
-  listGovernanceAuditLogs(user: JwtPayload): SystemGovernanceAuditLogDto[] {
+  async listGovernanceAuditLogs(
+    user: JwtPayload,
+  ): Promise<SystemGovernanceAuditLogDto[]> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có quyền truy cập nhật ký quản trị hệ thống.',
       );
     }
-    return this.governanceLogs;
+    if (!this.logRepo) {
+      return this.governanceLogs;
+    }
+    const rows = await this.logRepo.find({ order: { createdAt: 'ASC' } });
+    return rows.map((row) => ({
+      id: row.id,
+      actorUserId: row.actorUserId,
+      actorRole: row.actorRole,
+      action:
+        row.action === 'UPDATE_RUNTIME_CONFIG'
+          ? 'UPDATE_SYSTEM_CONFIG'
+          : row.action === 'LOCK_USER'
+            ? 'LOCK_USER_ACCOUNT'
+            : 'UNLOCK_USER_ACCOUNT',
+      targetType:
+        row.action === 'UPDATE_RUNTIME_CONFIG'
+          ? 'SYSTEM_CONFIG'
+          : 'USER_ACCOUNT',
+      targetId: row.targetId,
+      reasonNote: row.summary,
+      createdAt: row.createdAt.toISOString(),
+    }));
   }
 
-  getSprint2ReadinessReport(user: JwtPayload): Sprint2ReadinessReportDto {
+  async getSprint2ReadinessReport(
+    user: JwtPayload,
+  ): Promise<Sprint2ReadinessReportDto> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -254,14 +334,21 @@ export class SystemGovernanceService {
       );
     }
 
-    const enterprises = this.enterpriseRepository.findAll();
-    const projects = this.projectRepository.findAll();
-    const recon = this.financeEscrowService.getGlobalReconciliationSummary(user);
+    const [systemConfig, enterprises, projects, recon, logCount] =
+      await Promise.all([
+        this.loadRuntimeConfig(),
+        this.enterpriseRepository.findAll(),
+        this.projectRepository.findAll(),
+        this.financeEscrowService.getGlobalReconciliationSummary(user),
+        this.logRepo
+          ? this.logRepo.count()
+          : Promise.resolve(this.governanceLogs.length),
+      ]);
 
     return {
       checkpointCode: 'D14_SPRINT2_GOVERNANCE_AND_FINANCE_AUDIT',
       generatedAt: new Date().toISOString(),
-      systemConfig: this.runtimeConfig,
+      systemConfig,
       enterpriseSummary: {
         totalEnterprises: enterprises.length,
         verifiedEnterprises: enterprises.filter(
@@ -295,15 +382,14 @@ export class SystemGovernanceService {
         escrowHeldBalanceVnd: recon.ledgerTotals.totalEscrowHeldBalance,
         ledgerInvariantHold: recon.invariantHold,
       },
-      governanceAuditCount: this.governanceLogs.length,
+      governanceAuditCount: logCount,
     };
   }
 
-  /**
-   * Ngày D16 (Sprint 2 Gate 2 Review — Đóng cổng nghiệm thu Giai đoạn 2: D11–D16)
-   */
-  getSprint2GateD16Summary(user: JwtPayload): Sprint2GateD16SummaryDto {
-    const readinessSnapshot = this.getSprint2ReadinessReport(user);
+  async getSprint2GateD16Summary(
+    user: JwtPayload,
+  ): Promise<Sprint2GateD16SummaryDto> {
+    const readinessSnapshot = await this.getSprint2ReadinessReport(user);
 
     return {
       gateCode: 'GATE_D16_SPRINT_2_COMPLETE',
@@ -319,5 +405,50 @@ export class SystemGovernanceService {
       },
       readinessSnapshot,
     };
+  }
+
+  private async loadRuntimeConfig(): Promise<SystemRuntimeConfigDto> {
+    if (!this.configRepo) return this.runtimeConfig;
+    const row = await this.configRepo.findOne({
+      where: { key: 'GLOBAL_RUNTIME_CONFIG' },
+    });
+    if (row) return row.value;
+    await this.configRepo.save(
+      this.configRepo.create({
+        key: 'GLOBAL_RUNTIME_CONFIG',
+        value: this.runtimeConfig,
+      }),
+    );
+    return this.runtimeConfig;
+  }
+
+  private async recordGovernanceLog(
+    entry: Omit<SystemGovernanceAuditLogDto, 'id' | 'createdAt'>,
+  ): Promise<void> {
+    if (!this.logRepo) {
+      this.governanceLogs.push({
+        ...entry,
+        id: `gov-log-${String(this.logSequence++).padStart(4, '0')}`,
+        createdAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const mappedAction =
+      entry.action === 'UPDATE_SYSTEM_CONFIG'
+        ? 'UPDATE_RUNTIME_CONFIG'
+        : entry.action === 'LOCK_USER_ACCOUNT'
+          ? 'LOCK_USER'
+          : 'UNLOCK_USER';
+    await this.logRepo.save(
+      this.logRepo.create({
+        id: randomUUID(),
+        actorUserId: entry.actorUserId,
+        actorRole: entry.actorRole,
+        action: mappedAction,
+        targetId: entry.targetId,
+        summary: entry.reasonNote,
+      }),
+    );
   }
 }

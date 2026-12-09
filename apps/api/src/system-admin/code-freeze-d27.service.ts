@@ -3,11 +3,14 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { randomUUID } from 'crypto';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   CodeFreezeInventorySummaryDto,
   CodeFreezeManifestD27Entity,
@@ -15,19 +18,32 @@ import {
 } from './code-freeze-d27.types';
 
 @Injectable()
-export class CodeFreezeD27Service {
+export class CodeFreezeD27Service implements OnModuleInit {
   private readonly manifests: CodeFreezeManifestD27Entity[] = [];
 
   constructor(
     private readonly financeEscrowService: FinanceEscrowService,
     private readonly productionReadinessService: ProductionReadinessService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
 
-  getCodeFreezeInventory(user: JwtPayload): CodeFreezeInventorySummaryDto {
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const saved =
+      await this.recordStore.listByKind<CodeFreezeManifestD27Entity>(
+        'D27_CODE_FREEZE_MANIFEST',
+      );
+    this.manifests.push(...saved);
+  }
+
+  async getCodeFreezeInventory(
+    user: JwtPayload,
+  ): Promise<CodeFreezeInventorySummaryDto> {
     this.ensureAdminRole(user);
 
     const reconciliation =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const slaSummary = this.productionReadinessService.listSlaBenchmarks(user);
 
     return {
@@ -57,10 +73,10 @@ export class CodeFreezeD27Service {
     };
   }
 
-  lockCodeFreezeManifest(
+  async lockCodeFreezeManifest(
     user: JwtPayload,
     dto: LockCodeFreezeManifestD27Dto,
-  ): CodeFreezeManifestD27Entity {
+  ): Promise<CodeFreezeManifestD27Entity> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có quyền khóa đóng băng mã nguồn toàn hệ thống Gate D27',
@@ -68,6 +84,7 @@ export class CodeFreezeD27Service {
     }
 
     if (
+      !dto ||
       !dto.releaseCandidateTag ||
       dto.releaseCandidateTag.trim().length < 3
     ) {
@@ -83,7 +100,7 @@ export class CodeFreezeD27Service {
     }
 
     const reconciliation =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     if (!reconciliation.invariantHold) {
       throw new ConflictException(
         'LEDGER_INVARIANT_VIOLATION: Bất biến sổ cái 70/20/10 bị vi phạm, từ chối đóng băng mã nguồn D27',
@@ -124,6 +141,7 @@ export class CodeFreezeD27Service {
     };
 
     this.manifests.push(entity);
+    await this.recordStore?.append('D27_CODE_FREEZE_MANIFEST', entity);
     return entity;
   }
 

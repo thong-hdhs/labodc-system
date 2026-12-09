@@ -4,8 +4,18 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import { JwtPayload, ProjectStatus, UserRole } from '@labodc/shared-types';
+import {
+  DisbursementAllocationOrmEntity,
+  LedgerEntryOrmEntity,
+  PayosWebhookEventOrmEntity,
+  ProjectMilestoneOrmEntity,
+} from '../database/entities/payments.entities';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 import {
   AcceptMilestoneDto,
@@ -37,12 +47,22 @@ export class FinanceEscrowService {
   private milestoneSequence = 1;
   private orderSequence = 900001;
 
-  constructor(private readonly proposalRepository: ProjectProposalRepository) {}
+  constructor(
+    private readonly proposalRepository: ProjectProposalRepository,
+    @Optional()
+    @InjectRepository(ProjectMilestoneOrmEntity)
+    private readonly milestoneRepo?: Repository<ProjectMilestoneOrmEntity>,
+    @Optional()
+    @InjectRepository(LedgerEntryOrmEntity)
+    private readonly ledgerRepo?: Repository<LedgerEntryOrmEntity>,
+    @Optional()
+    @InjectRepository(DisbursementAllocationOrmEntity)
+    private readonly disbursementRepo?: Repository<DisbursementAllocationOrmEntity>,
+    @Optional()
+    @InjectRepository(PayosWebhookEventOrmEntity)
+    private readonly webhookRepo?: Repository<PayosWebhookEventOrmEntity>,
+  ) {}
 
-  /**
-   * Thuật toán chia doanh thu bất biến 70% / 20% / 10% bằng số nguyên VND (REQ-FIN-03, DEC-05).
-   * Mọi phần dư (remainder) từ phép chia nguyên được cộng vào Quỹ Lab (10%) để tổng luôn bằng 100%.
-   */
   calculateRevenueSplit(totalAmount: number): RevenueSplitBreakdown {
     if (!Number.isInteger(totalAmount) || totalAmount <= 0) {
       throw new BadRequestException(
@@ -68,10 +88,10 @@ export class FinanceEscrowService {
     };
   }
 
-  createMilestone(
+  async createMilestone(
     user: JwtPayload,
     dto: CreateProjectMilestoneDto,
-  ): ProjectMilestoneEntity {
+  ): Promise<ProjectMilestoneEntity> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -82,7 +102,7 @@ export class FinanceEscrowService {
       );
     }
 
-    if (!dto.projectId || !dto.title || dto.title.trim().length < 5) {
+    if (!dto || typeof dto !== 'object' || !dto.projectId || !dto.title || dto.title.trim().length < 5) {
       throw new BadRequestException(
         'Tiêu đề cột mốc (title) phải có tối thiểu 5 ký tự.',
       );
@@ -100,7 +120,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const project = this.proposalRepository.findById(dto.projectId);
+    const project = await this.proposalRepository.findById(dto.projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${dto.projectId}.`);
     }
@@ -128,47 +148,73 @@ export class FinanceEscrowService {
       });
     }
 
-    const now = new Date().toISOString();
-    const id = `ms-${String(this.milestoneSequence++).padStart(4, '0')}`;
-    const orderCode = this.orderSequence++;
+    const orderCode = await this.nextMilestoneOrderCode();
 
-    const milestone: ProjectMilestoneEntity = {
-      id,
-      projectId: project.id,
-      enterpriseUserId: project.ownerUserId,
-      title: dto.title.trim(),
-      description: dto.description.trim(),
-      amount: dto.amount,
-      currency: 'VND',
-      orderCode,
-      status: MilestoneEscrowStatus.PLANNED,
-      deliverableUrl: null,
-      deliverableNote: null,
-      submittedBy: null,
-      submittedAt: null,
-      acceptedBy: null,
-      acceptedAt: null,
-      revisionCount: 0,
-      lastRevisionNote: null,
-      refundedAt: null,
-      refundReason: null,
-      createdAt: now,
-      updatedAt: now,
-    };
+    if (!this.milestoneRepo) {
+      const now = new Date().toISOString();
+      const id = `ms-${String(this.milestoneSequence++).padStart(4, '0')}`;
+      const milestone: ProjectMilestoneEntity = {
+        id,
+        projectId: project.id,
+        enterpriseUserId: project.ownerUserId,
+        title: dto.title.trim(),
+        description: dto.description.trim(),
+        amount: dto.amount,
+        currency: 'VND',
+        orderCode,
+        status: MilestoneEscrowStatus.PLANNED,
+        deliverableUrl: null,
+        deliverableNote: null,
+        submittedBy: null,
+        submittedAt: null,
+        acceptedBy: null,
+        acceptedAt: null,
+        revisionCount: 0,
+        lastRevisionNote: null,
+        refundedAt: null,
+        refundReason: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.milestones.set(id, milestone);
+      return milestone;
+    }
 
-    this.milestones.set(id, milestone);
-    return milestone;
+    const saved = await this.milestoneRepo.save(
+      this.milestoneRepo.create({
+        id: randomUUID(),
+        projectId: project.id,
+        enterpriseUserId: project.ownerUserId,
+        title: dto.title.trim(),
+        description: dto.description.trim(),
+        amount: dto.amount,
+        currency: 'VND',
+        orderCode,
+        status: MilestoneEscrowStatus.PLANNED,
+        deliverableUrl: null,
+        deliverableNote: null,
+        submittedBy: null,
+        submittedAt: null,
+        acceptedBy: null,
+        acceptedAt: null,
+        revisionCount: 0,
+        lastRevisionNote: null,
+        refundedAt: null,
+        refundReason: null,
+      }),
+    );
+    return this.toMilestoneEntity(saved);
   }
 
-  confirmMilestoneEscrow(
+  async confirmMilestoneEscrow(
     user: JwtPayload,
     milestoneId: string,
     dto?: ConfirmMilestoneEscrowDto,
-  ): {
+  ): Promise<{
     milestone: ProjectMilestoneEntity;
     projectStatus: ProjectStatus;
     ledgerEntry: LedgerEntryEntity;
-  } {
+  }> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -179,7 +225,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const milestone = this.milestones.get(milestoneId);
+    const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
     }
@@ -200,38 +246,31 @@ export class FinanceEscrowService {
       });
     }
 
-    const project = this.proposalRepository.findById(milestone.projectId);
+    const project = await this.proposalRepository.findById(milestone.projectId);
     if (!project) {
       throw new NotFoundException(
         `Không tìm thấy dự án ${milestone.projectId}.`,
       );
     }
 
-    const now = new Date().toISOString();
-    const updatedMilestone: ProjectMilestoneEntity = {
+    const updatedMilestone = await this.saveMilestone({
       ...milestone,
       status: MilestoneEscrowStatus.ESCROW_PAID,
-      updatedAt: now,
-    };
-    this.milestones.set(milestone.id, updatedMilestone);
+    });
 
-    const ledgerEntry: LedgerEntryEntity = {
-      id: `led-${String(this.ledgerEntries.length + 1).padStart(5, '0')}`,
+    const ledgerEntry = await this.createLedgerEntry({
       projectId: milestone.projectId,
       milestoneId: milestone.id,
       orderCode: milestone.orderCode,
       entryType: LedgerEntryType.ESCROW_DEPOSIT,
       direction: 'CREDIT',
       amount: milestone.amount,
-      currency: 'VND',
       beneficiaryRole: 'ESCROW_VAULT',
       description:
         dto?.note?.trim() ||
         `Nạp tiền ký quỹ cột mốc "${milestone.title}" (Order #${milestone.orderCode}).`,
       createdBy: user.sub,
-      createdAt: now,
-    };
-    this.ledgerEntries.push(ledgerEntry);
+    });
 
     let currentProjectStatus = project.status;
     if (
@@ -240,13 +279,13 @@ export class FinanceEscrowService {
       project.status === ProjectStatus.RECRUITMENT_CLOSED
     ) {
       const prevStatus = project.status;
-      const updatedProject = this.proposalRepository.saveEntity({
+      const updatedProject = await this.proposalRepository.saveEntity({
         ...project,
         status: ProjectStatus.IN_PROGRESS,
       });
       currentProjectStatus = updatedProject.status;
 
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -264,11 +303,11 @@ export class FinanceEscrowService {
     };
   }
 
-  submitDeliverable(
+  async submitDeliverable(
     user: JwtPayload,
     milestoneId: string,
     dto: SubmitMilestoneDeliverableDto,
-  ): ProjectMilestoneEntity {
+  ): Promise<ProjectMilestoneEntity> {
     if (
       user.role !== UserRole.TALENT &&
       user.role !== UserRole.TALENT_LEADER &&
@@ -280,7 +319,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const milestone = this.milestones.get(milestoneId);
+    const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
     }
@@ -292,7 +331,7 @@ export class FinanceEscrowService {
       });
     }
 
-    if (!dto.deliverableUrl || !dto.deliverableUrl.trim().startsWith('http')) {
+    if (!dto || typeof dto !== 'object' || !dto.deliverableUrl || !dto.deliverableUrl.trim().startsWith('http')) {
       throw new BadRequestException(
         'Đường dẫn gói bàn giao (deliverableUrl) phải là URL hợp lệ.',
       );
@@ -305,31 +344,27 @@ export class FinanceEscrowService {
     }
 
     const now = new Date().toISOString();
-    const updated: ProjectMilestoneEntity = {
+    return this.saveMilestone({
       ...milestone,
       status: MilestoneEscrowStatus.SUBMITTED,
       deliverableUrl: dto.deliverableUrl.trim(),
       deliverableNote: dto.deliverableNote.trim(),
       submittedBy: user.sub,
       submittedAt: now,
-      updatedAt: now,
-    };
-
-    this.milestones.set(milestone.id, updated);
-    return updated;
+    });
   }
 
-  acceptAndDisburseMilestone(
+  async acceptAndDisburseMilestone(
     user: JwtPayload,
     milestoneId: string,
     dto?: AcceptMilestoneDto,
-  ): {
+  ): Promise<{
     milestone: ProjectMilestoneEntity;
     projectStatus: ProjectStatus;
     splitBreakdown: RevenueSplitBreakdown;
     disbursements: DisbursementAllocationEntity[];
     ledgerEntries: LedgerEntryEntity[];
-  } {
+  }> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -340,7 +375,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const milestone = this.milestones.get(milestoneId);
+    const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
     }
@@ -361,7 +396,7 @@ export class FinanceEscrowService {
       });
     }
 
-    const project = this.proposalRepository.findById(milestone.projectId);
+    const project = await this.proposalRepository.findById(milestone.projectId);
     if (!project) {
       throw new NotFoundException(
         `Không tìm thấy dự án ${milestone.projectId}.`,
@@ -371,111 +406,86 @@ export class FinanceEscrowService {
     const splitBreakdown = this.calculateRevenueSplit(milestone.amount);
     const now = new Date().toISOString();
 
-    const updatedMilestone: ProjectMilestoneEntity = {
+    const updatedMilestone = await this.saveMilestone({
       ...milestone,
       status: MilestoneEscrowStatus.DISBURSED,
       acceptedBy: user.sub,
       acceptedAt: now,
-      updatedAt: now,
-    };
-    this.milestones.set(milestone.id, updatedMilestone);
+    });
 
-    const createdLedgerEntries: LedgerEntryEntity[] = [
-      {
-        id: `led-${String(this.ledgerEntries.length + 1).padStart(5, '0')}`,
+    const createdLedgerEntries = await Promise.all([
+      this.createLedgerEntry({
         projectId: milestone.projectId,
         milestoneId: milestone.id,
         orderCode: milestone.orderCode,
         entryType: LedgerEntryType.SPLIT_TEAM_70,
         direction: 'DEBIT',
         amount: splitBreakdown.teamAmount70,
-        currency: 'VND',
         beneficiaryRole: 'TEAM_LEADER',
         description: `Phân bổ 70% thù lao Nhóm sinh viên cho cột mốc "${milestone.title}".`,
         createdBy: user.sub,
-        createdAt: now,
-      },
-      {
-        id: `led-${String(this.ledgerEntries.length + 2).padStart(5, '0')}`,
+      }),
+      this.createLedgerEntry({
         projectId: milestone.projectId,
         milestoneId: milestone.id,
         orderCode: milestone.orderCode,
         entryType: LedgerEntryType.SPLIT_MENTOR_20,
         direction: 'DEBIT',
         amount: splitBreakdown.mentorAmount20,
-        currency: 'VND',
         beneficiaryRole: 'MENTOR',
         description: `Phân bổ 20% thù lao Mentor hướng dẫn cho cột mốc "${milestone.title}".`,
         createdBy: user.sub,
-        createdAt: now,
-      },
-      {
-        id: `led-${String(this.ledgerEntries.length + 3).padStart(5, '0')}`,
+      }),
+      this.createLedgerEntry({
         projectId: milestone.projectId,
         milestoneId: milestone.id,
         orderCode: milestone.orderCode,
         entryType: LedgerEntryType.SPLIT_LAB_10,
         direction: 'DEBIT',
         amount: splitBreakdown.labAmount10,
-        currency: 'VND',
         beneficiaryRole: 'LAB_FUND',
         description: `Phân bổ 10% Quỹ vận hành LabOdc (kèm phần dư ${splitBreakdown.remainderAbsorbedByLab} VND) cho cột mốc "${milestone.title}".`,
         createdBy: user.sub,
-        createdAt: now,
-      },
-    ];
-    this.ledgerEntries.push(...createdLedgerEntries);
+      }),
+    ]);
 
-    const createdDisbursements: DisbursementAllocationEntity[] = [
-      {
-        id: `disb-${String(this.disbursements.length + 1).padStart(5, '0')}`,
+    const createdDisbursements = await Promise.all([
+      this.createDisbursement({
         projectId: milestone.projectId,
         milestoneId: milestone.id,
         recipientRole: 'TEAM_LEADER',
         percentage: 70,
         amount: splitBreakdown.teamAmount70,
         remainderAbsorbed: 0,
-        currency: 'VND',
-        status: 'COMPLETED',
-        disbursedAt: now,
-      },
-      {
-        id: `disb-${String(this.disbursements.length + 2).padStart(5, '0')}`,
+      }),
+      this.createDisbursement({
         projectId: milestone.projectId,
         milestoneId: milestone.id,
         recipientRole: 'MENTOR',
         percentage: 20,
         amount: splitBreakdown.mentorAmount20,
         remainderAbsorbed: 0,
-        currency: 'VND',
-        status: 'COMPLETED',
-        disbursedAt: now,
-      },
-      {
-        id: `disb-${String(this.disbursements.length + 3).padStart(5, '0')}`,
+      }),
+      this.createDisbursement({
         projectId: milestone.projectId,
         milestoneId: milestone.id,
         recipientRole: 'LAB_FUND',
         percentage: 10,
         amount: splitBreakdown.labAmount10,
         remainderAbsorbed: splitBreakdown.remainderAbsorbedByLab,
-        currency: 'VND',
-        status: 'COMPLETED',
-        disbursedAt: now,
-      },
-    ];
-    this.disbursements.push(...createdDisbursements);
+      }),
+    ]);
 
     let currentProjectStatus = project.status;
     if (dto?.markProjectCompleted && project.status !== ProjectStatus.COMPLETED) {
       const prevStatus = project.status;
-      const updatedProject = this.proposalRepository.saveEntity({
+      const updatedProject = await this.proposalRepository.saveEntity({
         ...project,
         status: ProjectStatus.COMPLETED,
       });
       currentProjectStatus = updatedProject.status;
 
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -497,8 +507,8 @@ export class FinanceEscrowService {
     };
   }
 
-  getProjectFinanceLedger(user: JwtPayload, projectId: string) {
-    const project = this.proposalRepository.findById(projectId);
+  async getProjectFinanceLedger(user: JwtPayload, projectId: string) {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -512,15 +522,9 @@ export class FinanceEscrowService {
       );
     }
 
-    const projectMilestones = Array.from(this.milestones.values()).filter(
-      (item) => item.projectId === projectId,
-    );
-    const projectLedger = this.ledgerEntries.filter(
-      (item) => item.projectId === projectId,
-    );
-    const projectDisbursements = this.disbursements.filter(
-      (item) => item.projectId === projectId,
-    );
+    const projectMilestones = await this.findMilestonesByProject(projectId);
+    const projectLedger = await this.findLedgerByProject(projectId);
+    const projectDisbursements = await this.findDisbursementsByProject(projectId);
 
     const totalEscrowDeposited = projectLedger
       .filter((e) => e.entryType === LedgerEntryType.ESCROW_DEPOSIT)
@@ -546,23 +550,17 @@ export class FinanceEscrowService {
     };
   }
 
-  /**
-   * Ngày D13 (REQ-FIN-01, REQ-FIN-02, ADR-04):
-   * Đồng bộ tự động Webhook PayOS có chữ ký HMAC-SHA256 vào Cột mốc Ký quỹ & Sổ cái.
-   * Đảm bảo tính Idempotent: Nếu Webhook của cùng một cột mốc được gọi lặp (Replay),
-   * tuyệt đối không ghi trùng bút toán ESCROW_DEPOSIT lần 2.
-   */
-  syncEscrowFromPayosWebhook(
+  async syncEscrowFromPayosWebhook(
     user: JwtPayload,
     milestoneId: string,
     dto?: SyncPayosWebhookToMilestoneDto,
-  ): {
+  ): Promise<{
     idempotentReplay: boolean;
     signatureVerified: boolean;
     milestone: ProjectMilestoneEntity;
     projectStatus: ProjectStatus;
     ledgerEntry: LedgerEntryEntity;
-  } {
+  }> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -573,7 +571,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const milestone = this.milestones.get(milestoneId);
+    const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
     }
@@ -604,16 +602,25 @@ export class FinanceEscrowService {
     );
 
     const idempotencyKey = `MILESTONE-PAYOS-${milestone.orderCode}-${reference}`;
+    const alreadyProcessed = this.webhookRepo
+      ? Boolean(
+          await this.webhookRepo.findOne({ where: { idempotencyKey } }),
+        )
+      : this.processedMilestoneWebhookKeys.has(idempotencyKey);
+
     if (
-      this.processedMilestoneWebhookKeys.has(idempotencyKey) ||
+      alreadyProcessed ||
       milestone.status !== MilestoneEscrowStatus.PLANNED
     ) {
-      const existingDepositEntry = this.ledgerEntries.find(
+      const ledgerForProject = await this.findLedgerByProject(
+        milestone.projectId,
+      );
+      const existingDepositEntry = ledgerForProject.find(
         (e) =>
           e.milestoneId === milestone.id &&
           e.entryType === LedgerEntryType.ESCROW_DEPOSIT,
       );
-      const project = this.proposalRepository.findById(milestone.projectId);
+      const project = await this.proposalRepository.findById(milestone.projectId);
       if (existingDepositEntry && project) {
         return {
           idempotentReplay: true,
@@ -625,11 +632,32 @@ export class FinanceEscrowService {
       }
     }
 
-    const confirmed = this.confirmMilestoneEscrow(user, milestoneId, {
+    const confirmed = await this.confirmMilestoneEscrow(user, milestoneId, {
       transactionReference: reference,
       note: `Đối soát tự động qua PayOS Webhook HMAC (Ref: ${reference}, Order #${milestone.orderCode}).`,
     });
-    this.processedMilestoneWebhookKeys.add(idempotencyKey);
+
+    if (this.webhookRepo) {
+      await this.webhookRepo.save(
+        this.webhookRepo.create({
+          id: randomUUID(),
+          provider: 'PAYOS',
+          idempotencyKey,
+          orderCode: milestone.orderCode,
+          rawPayload: {
+            code: '00',
+            desc: 'success',
+            success: true,
+            data: webhookData,
+            signature,
+            idempotencyKey,
+          },
+          signature,
+        }),
+      );
+    } else {
+      this.processedMilestoneWebhookKeys.add(idempotencyKey);
+    }
 
     return {
       idempotentReplay: false,
@@ -640,16 +668,11 @@ export class FinanceEscrowService {
     };
   }
 
-  /**
-   * Ngày D13 (REQ-LAB-02, REQ-FIN-02):
-   * Doanh nghiệp hoặc Lab Admin yêu cầu Nhóm sinh viên chỉnh sửa/nộp lại bàn giao cột mốc
-   * (SUBMITTED -> ESCROW_PAID) trước khi nghiệm thu giải ngân.
-   */
-  requestMilestoneRevision(
+  async requestMilestoneRevision(
     user: JwtPayload,
     milestoneId: string,
     dto: RequestMilestoneRevisionDto,
-  ): ProjectMilestoneEntity {
+  ): Promise<ProjectMilestoneEntity> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -660,7 +683,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const milestone = this.milestones.get(milestoneId);
+    const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
     }
@@ -687,20 +710,16 @@ export class FinanceEscrowService {
       );
     }
 
-    const now = new Date().toISOString();
-    const updated: ProjectMilestoneEntity = {
+    const updated = await this.saveMilestone({
       ...milestone,
       status: MilestoneEscrowStatus.ESCROW_PAID,
       revisionCount: (milestone.revisionCount ?? 0) + 1,
       lastRevisionNote: dto.revisionNote.trim(),
-      updatedAt: now,
-    };
+    });
 
-    this.milestones.set(milestone.id, updated);
-
-    const project = this.proposalRepository.findById(milestone.projectId);
+    const project = await this.proposalRepository.findById(milestone.projectId);
     if (project) {
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -714,20 +733,15 @@ export class FinanceEscrowService {
     return updated;
   }
 
-  /**
-   * Ngày D13 (REQ-FIN-02, REQ-ENT-03):
-   * Hoàn trả tiền ký quỹ cột mốc (ESCROW_REFUND) cho Doanh nghiệp khi dừng/hủy cột mốc chưa giải ngân.
-   * Ghi bút toán DEBIT (ESCROW_REFUND) để cân bằng Sổ cái về 0 VND và khóa giải ngân cột mốc đó.
-   */
-  refundMilestoneEscrow(
+  async refundMilestoneEscrow(
     user: JwtPayload,
     milestoneId: string,
     dto: RefundMilestoneEscrowDto,
-  ): {
+  ): Promise<{
     milestone: ProjectMilestoneEntity;
     refundLedgerEntry: LedgerEntryEntity;
     escrowBalanceAfterRefund: number;
-  } {
+  }> {
     if (
       user.role !== UserRole.ENTERPRISE &&
       user.role !== UserRole.LAB_ADMIN &&
@@ -738,7 +752,7 @@ export class FinanceEscrowService {
       );
     }
 
-    const milestone = this.milestones.get(milestoneId);
+    const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
     }
@@ -769,34 +783,28 @@ export class FinanceEscrowService {
     }
 
     const now = new Date().toISOString();
-    const updatedMilestone: ProjectMilestoneEntity = {
+    const updatedMilestone = await this.saveMilestone({
       ...milestone,
       status: MilestoneEscrowStatus.REFUNDED,
       refundedAt: now,
       refundReason: dto.refundReason.trim(),
-      updatedAt: now,
-    };
-    this.milestones.set(milestone.id, updatedMilestone);
+    });
 
-    const refundLedgerEntry: LedgerEntryEntity = {
-      id: `led-${String(this.ledgerEntries.length + 1).padStart(5, '0')}`,
+    const refundLedgerEntry = await this.createLedgerEntry({
       projectId: milestone.projectId,
       milestoneId: milestone.id,
       orderCode: milestone.orderCode,
       entryType: LedgerEntryType.ESCROW_REFUND,
       direction: 'DEBIT',
       amount: milestone.amount,
-      currency: 'VND',
       beneficiaryRole: 'ENTERPRISE_REFUND',
       description: `Hoàn trả 100% tiền ký quỹ cột mốc "${milestone.title}" cho Doanh nghiệp: ${dto.refundReason.trim()}`,
       createdBy: user.sub,
-      createdAt: now,
-    };
-    this.ledgerEntries.push(refundLedgerEntry);
+    });
 
-    const project = this.proposalRepository.findById(milestone.projectId);
+    const project = await this.proposalRepository.findById(milestone.projectId);
     if (project) {
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -807,7 +815,10 @@ export class FinanceEscrowService {
       });
     }
 
-    const ledgerView = this.getProjectFinanceLedger(user, milestone.projectId);
+    const ledgerView = await this.getProjectFinanceLedger(
+      user,
+      milestone.projectId,
+    );
 
     return {
       milestone: updatedMilestone,
@@ -816,13 +827,9 @@ export class FinanceEscrowService {
     };
   }
 
-  /**
-   * Ngày D13 (REQ-FIN-03, REQ-SYS-01):
-   * Báo cáo Đối soát Tổng hợp Sổ cái & Quỹ vận hành Lab 70/20/10 trên toàn hệ thống.
-   */
-  getGlobalReconciliationSummary(
+  async getGlobalReconciliationSummary(
     user: JwtPayload,
-  ): GlobalReconciliationSummaryDto {
+  ): Promise<GlobalReconciliationSummaryDto> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN
@@ -832,29 +839,39 @@ export class FinanceEscrowService {
       );
     }
 
-    const allMilestones = Array.from(this.milestones.values());
+    const allMilestones = this.milestoneRepo
+      ? (await this.milestoneRepo.find()).map((r) => this.toMilestoneEntity(r))
+      : Array.from(this.milestones.values());
+    const allLedger = this.ledgerRepo
+      ? (await this.ledgerRepo.find()).map((r) => this.toLedgerEntity(r))
+      : this.ledgerEntries;
+    const allDisbursements = this.disbursementRepo
+      ? (await this.disbursementRepo.find()).map((r) =>
+          this.toDisbursementEntity(r),
+        )
+      : this.disbursements;
 
-    const totalEscrowDeposited = this.ledgerEntries
+    const totalEscrowDeposited = allLedger
       .filter((e) => e.entryType === LedgerEntryType.ESCROW_DEPOSIT)
       .reduce((sum, e) => sum + e.amount, 0);
 
-    const totalTeam70 = this.ledgerEntries
+    const totalTeam70 = allLedger
       .filter((e) => e.entryType === LedgerEntryType.SPLIT_TEAM_70)
       .reduce((sum, e) => sum + e.amount, 0);
 
-    const totalMentor20 = this.ledgerEntries
+    const totalMentor20 = allLedger
       .filter((e) => e.entryType === LedgerEntryType.SPLIT_MENTOR_20)
       .reduce((sum, e) => sum + e.amount, 0);
 
-    const totalLab10 = this.ledgerEntries
+    const totalLab10 = allLedger
       .filter((e) => e.entryType === LedgerEntryType.SPLIT_LAB_10)
       .reduce((sum, e) => sum + e.amount, 0);
 
-    const totalRemainderAbsorbedByLab = this.disbursements
+    const totalRemainderAbsorbedByLab = allDisbursements
       .filter((d) => d.recipientRole === 'LAB_FUND')
       .reduce((sum, d) => sum + d.remainderAbsorbed, 0);
 
-    const totalRefundedToEnterprise = this.ledgerEntries
+    const totalRefundedToEnterprise = allLedger
       .filter((e) => e.entryType === LedgerEntryType.ESCROW_REFUND)
       .reduce((sum, e) => sum + e.amount, 0);
 
@@ -898,6 +915,253 @@ export class FinanceEscrowService {
           totalDisbursed702010 +
             totalRefundedToEnterprise +
             totalEscrowHeldBalance,
+    };
+  }
+
+  private async findMilestoneById(
+    id: string,
+  ): Promise<ProjectMilestoneEntity | null> {
+    if (!this.milestoneRepo) return this.milestones.get(id) ?? null;
+    const row = await this.milestoneRepo.findOne({ where: { id } });
+    return row ? this.toMilestoneEntity(row) : null;
+  }
+
+  private async findMilestonesByProject(
+    projectId: string,
+  ): Promise<ProjectMilestoneEntity[]> {
+    if (!this.milestoneRepo) {
+      return Array.from(this.milestones.values()).filter(
+        (item) => item.projectId === projectId,
+      );
+    }
+    const rows = await this.milestoneRepo.find({
+      where: { projectId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => this.toMilestoneEntity(row));
+  }
+
+  private async findLedgerByProject(
+    projectId: string,
+  ): Promise<LedgerEntryEntity[]> {
+    if (!this.ledgerRepo) {
+      return this.ledgerEntries.filter((item) => item.projectId === projectId);
+    }
+    const rows = await this.ledgerRepo.find({
+      where: { projectId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => this.toLedgerEntity(row));
+  }
+
+  private async findDisbursementsByProject(
+    projectId: string,
+  ): Promise<DisbursementAllocationEntity[]> {
+    if (!this.disbursementRepo) {
+      return this.disbursements.filter((item) => item.projectId === projectId);
+    }
+    const rows = await this.disbursementRepo.find({
+      where: { projectId },
+      order: { disbursedAt: 'ASC' },
+    });
+    return rows.map((row) => this.toDisbursementEntity(row));
+  }
+
+  private async saveMilestone(
+    entity: ProjectMilestoneEntity,
+  ): Promise<ProjectMilestoneEntity> {
+    if (!this.milestoneRepo) {
+      const updated = { ...entity, updatedAt: new Date().toISOString() };
+      this.milestones.set(updated.id, updated);
+      return updated;
+    }
+    await this.milestoneRepo.save(
+      this.milestoneRepo.create({
+        id: entity.id,
+        projectId: entity.projectId,
+        enterpriseUserId: entity.enterpriseUserId,
+        title: entity.title,
+        description: entity.description,
+        amount: entity.amount,
+        currency: entity.currency,
+        orderCode: entity.orderCode,
+        status: entity.status,
+        deliverableUrl: entity.deliverableUrl,
+        deliverableNote: entity.deliverableNote,
+        submittedBy: entity.submittedBy,
+        submittedAt: entity.submittedAt ? new Date(entity.submittedAt) : null,
+        acceptedBy: entity.acceptedBy,
+        acceptedAt: entity.acceptedAt ? new Date(entity.acceptedAt) : null,
+        revisionCount: entity.revisionCount ?? 0,
+        lastRevisionNote: entity.lastRevisionNote ?? null,
+        refundedAt: entity.refundedAt ? new Date(entity.refundedAt) : null,
+        refundReason: entity.refundReason ?? null,
+      }),
+    );
+    const reloaded = await this.milestoneRepo.findOneByOrFail({ id: entity.id });
+    return this.toMilestoneEntity(reloaded);
+  }
+
+  private async createLedgerEntry(params: {
+    projectId: string;
+    milestoneId: string;
+    orderCode: number;
+    entryType: LedgerEntryType;
+    direction: 'CREDIT' | 'DEBIT';
+    amount: number;
+    beneficiaryRole: LedgerEntryEntity['beneficiaryRole'];
+    description: string;
+    createdBy: string;
+  }): Promise<LedgerEntryEntity> {
+    if (!this.ledgerRepo) {
+      const entry: LedgerEntryEntity = {
+        id: `led-${String(this.ledgerEntries.length + 1).padStart(5, '0')}`,
+        projectId: params.projectId,
+        milestoneId: params.milestoneId,
+        orderCode: params.orderCode,
+        entryType: params.entryType,
+        direction: params.direction,
+        amount: params.amount,
+        currency: 'VND',
+        beneficiaryRole: params.beneficiaryRole,
+        description: params.description,
+        createdBy: params.createdBy,
+        createdAt: new Date().toISOString(),
+      };
+      this.ledgerEntries.push(entry);
+      return entry;
+    }
+
+    const saved = await this.ledgerRepo.save(
+      this.ledgerRepo.create({
+        id: randomUUID(),
+        projectId: params.projectId,
+        milestoneId: params.milestoneId,
+        orderCode: params.orderCode,
+        entryType: params.entryType,
+        direction: params.direction,
+        amount: params.amount,
+        currency: 'VND',
+        beneficiaryRole: params.beneficiaryRole,
+        description: params.description,
+        createdBy: params.createdBy,
+      }),
+    );
+    return this.toLedgerEntity(saved);
+  }
+
+  private async createDisbursement(params: {
+    projectId: string;
+    milestoneId: string;
+    recipientRole: 'TEAM_LEADER' | 'MENTOR' | 'LAB_FUND';
+    percentage: 70 | 20 | 10;
+    amount: number;
+    remainderAbsorbed: number;
+  }): Promise<DisbursementAllocationEntity> {
+    if (!this.disbursementRepo) {
+      const item: DisbursementAllocationEntity = {
+        id: `disb-${String(this.disbursements.length + 1).padStart(5, '0')}`,
+        projectId: params.projectId,
+        milestoneId: params.milestoneId,
+        recipientRole: params.recipientRole,
+        percentage: params.percentage,
+        amount: params.amount,
+        remainderAbsorbed: params.remainderAbsorbed,
+        currency: 'VND',
+        status: 'COMPLETED',
+        disbursedAt: new Date().toISOString(),
+      };
+      this.disbursements.push(item);
+      return item;
+    }
+
+    const saved = await this.disbursementRepo.save(
+      this.disbursementRepo.create({
+        id: randomUUID(),
+        projectId: params.projectId,
+        milestoneId: params.milestoneId,
+        recipientRole: params.recipientRole,
+        percentage: params.percentage,
+        amount: params.amount,
+        remainderAbsorbed: params.remainderAbsorbed,
+        currency: 'VND',
+        status: 'COMPLETED',
+      }),
+    );
+    return this.toDisbursementEntity(saved);
+  }
+
+  private async nextMilestoneOrderCode(): Promise<number> {
+    if (!this.milestoneRepo) {
+      return this.orderSequence++;
+    }
+    const raw = await this.milestoneRepo
+      .createQueryBuilder('m')
+      .select('MAX(m.orderCode)', 'max')
+      .getRawOne<{ max: string | number | null }>();
+    const currentMax = raw?.max ? Number(raw.max) : 0;
+    return Math.max(900001, currentMax + 1);
+  }
+
+  private toMilestoneEntity(
+    row: ProjectMilestoneOrmEntity,
+  ): ProjectMilestoneEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      enterpriseUserId: row.enterpriseUserId,
+      title: row.title,
+      description: row.description,
+      amount: Number(row.amount),
+      currency: row.currency,
+      orderCode: Number(row.orderCode),
+      status: row.status,
+      deliverableUrl: row.deliverableUrl,
+      deliverableNote: row.deliverableNote,
+      submittedBy: row.submittedBy,
+      submittedAt: row.submittedAt?.toISOString() ?? null,
+      acceptedBy: row.acceptedBy,
+      acceptedAt: row.acceptedAt?.toISOString() ?? null,
+      revisionCount: row.revisionCount,
+      lastRevisionNote: row.lastRevisionNote,
+      refundedAt: row.refundedAt?.toISOString() ?? null,
+      refundReason: row.refundReason,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private toLedgerEntity(row: LedgerEntryOrmEntity): LedgerEntryEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      milestoneId: row.milestoneId,
+      orderCode: Number(row.orderCode),
+      entryType: row.entryType,
+      direction: row.direction,
+      amount: Number(row.amount),
+      currency: row.currency,
+      beneficiaryRole: row.beneficiaryRole,
+      description: row.description,
+      createdBy: row.createdBy,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  private toDisbursementEntity(
+    row: DisbursementAllocationOrmEntity,
+  ): DisbursementAllocationEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      milestoneId: row.milestoneId,
+      recipientRole: row.recipientRole,
+      percentage: row.percentage,
+      amount: Number(row.amount),
+      remainderAbsorbed: Number(row.remainderAbsorbed),
+      currency: row.currency,
+      status: row.status,
+      disbursedAt: row.disbursedAt.toISOString(),
     };
   }
 }

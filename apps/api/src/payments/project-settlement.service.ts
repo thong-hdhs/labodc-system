@@ -4,8 +4,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import { JwtPayload, ProjectStatus, UserRole } from '@labodc/shared-types';
+import { ProjectSettlementReportOrmEntity } from '../database/entities/payments.entities';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 import { FinanceEscrowService } from './finance-escrow.service';
 import { LedgerEntryType } from './finance-escrow.types';
@@ -33,12 +38,15 @@ export class ProjectSettlementService {
   constructor(
     private readonly proposalRepository: ProjectProposalRepository,
     private readonly financeEscrowService: FinanceEscrowService,
+    @Optional()
+    @InjectRepository(ProjectSettlementReportOrmEntity)
+    private readonly reportRepo?: Repository<ProjectSettlementReportOrmEntity>,
   ) {}
 
-  submitProgressReport(
+  async submitProgressReport(
     user: JwtPayload,
     dto: CreateProjectProgressReportDto,
-  ): ProjectProgressReportEntity {
+  ): Promise<ProjectProgressReportEntity> {
     if (
       user.role !== UserRole.TALENT &&
       user.role !== UserRole.TALENT_LEADER &&
@@ -50,7 +58,7 @@ export class ProjectSettlementService {
       );
     }
 
-    const project = this.proposalRepository.findById(dto.projectId);
+    const project = await this.proposalRepository.findById(dto.projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${dto.projectId}.`);
     }
@@ -97,48 +105,70 @@ export class ProjectSettlementService {
       );
     }
 
-    const now = new Date().toISOString();
-    const id = `prp-${String(this.reportSequence++).padStart(4, '0')}`;
+    let entity: ProjectProgressReportEntity;
+    if (!this.reportRepo) {
+      const now = new Date().toISOString();
+      const id = `prp-${String(this.reportSequence++).padStart(4, '0')}`;
+      entity = {
+        id,
+        projectId: project.id,
+        milestoneId: dto.milestoneId?.trim() || null,
+        reportingWeek: dto.reportingWeek,
+        completionPercentage: dto.completionPercentage,
+        healthStatus: dto.healthStatus,
+        summary: dto.summary.trim(),
+        blockers: dto.blockers?.trim() || null,
+        evidenceUrl: dto.evidenceUrl?.trim() || null,
+        submittedBy: user.sub,
+        submittedRole: user.role,
+        reviewStatus: ProgressReportReviewStatus.SUBMITTED,
+        reviewedBy: null,
+        reviewNote: null,
+        reviewedAt: null,
+        createdAt: now,
+      };
+      this.progressReports.set(id, entity);
+    } else {
+      const saved = await this.reportRepo.save(
+        this.reportRepo.create({
+          id: randomUUID(),
+          projectId: project.id,
+          milestoneId: dto.milestoneId?.trim() || null,
+          reportingWeek: dto.reportingWeek,
+          completionPercentage: dto.completionPercentage,
+          healthStatus: dto.healthStatus,
+          summary: dto.summary.trim(),
+          blockers: dto.blockers?.trim() || null,
+          evidenceUrl: dto.evidenceUrl?.trim() || null,
+          submittedBy: user.sub,
+          submittedRole: user.role,
+          reviewStatus: ProgressReportReviewStatus.SUBMITTED,
+          reviewedBy: null,
+          reviewNote: null,
+          reviewedAt: null,
+        }),
+      );
+      entity = this.toEntity(saved);
+    }
 
-    const entity: ProjectProgressReportEntity = {
-      id,
-      projectId: project.id,
-      milestoneId: dto.milestoneId?.trim() || null,
-      reportingWeek: dto.reportingWeek,
-      completionPercentage: dto.completionPercentage,
-      healthStatus: dto.healthStatus,
-      summary: dto.summary.trim(),
-      blockers: dto.blockers?.trim() || null,
-      evidenceUrl: dto.evidenceUrl?.trim() || null,
-      submittedBy: user.sub,
-      submittedRole: user.role,
-      reviewStatus: ProgressReportReviewStatus.SUBMITTED,
-      reviewedBy: null,
-      reviewNote: null,
-      reviewedAt: null,
-      createdAt: now,
-    };
-
-    this.progressReports.set(id, entity);
-
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
       action: 'SUBMIT_PROGRESS_REPORT',
       fromStatus: project.status,
       toStatus: project.status,
-      reasonNote: `[${id}] Báo cáo tuần ${entity.reportingWeek} (${entity.completionPercentage}% - ${entity.healthStatus}).`,
+      reasonNote: `[${entity.id}] Báo cáo tuần ${entity.reportingWeek} (${entity.completionPercentage}% - ${entity.healthStatus}).`,
     });
 
     return entity;
   }
 
-  reviewProgressReport(
+  async reviewProgressReport(
     user: JwtPayload,
     reportId: string,
     dto: ReviewProjectProgressReportDto,
-  ): ProjectProgressReportEntity {
+  ): Promise<ProjectProgressReportEntity> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN &&
@@ -149,14 +179,14 @@ export class ProjectSettlementService {
       );
     }
 
-    const report = this.progressReports.get(reportId);
+    const report = await this.findReportById(reportId);
     if (!report) {
       throw new NotFoundException(
         `Không tìm thấy báo cáo tiến độ ${reportId}.`,
       );
     }
 
-    const project = this.proposalRepository.findById(report.projectId);
+    const project = await this.proposalRepository.findById(report.projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${report.projectId}.`);
     }
@@ -185,18 +215,27 @@ export class ProjectSettlementService {
       );
     }
 
-    const now = new Date().toISOString();
-    const updated: ProjectProgressReportEntity = {
-      ...report,
-      reviewStatus: dto.decision,
-      reviewedBy: user.sub,
-      reviewNote: dto.reviewNote.trim(),
-      reviewedAt: now,
-    };
+    let updated: ProjectProgressReportEntity;
+    if (!this.reportRepo) {
+      const now = new Date().toISOString();
+      updated = {
+        ...report,
+        reviewStatus: dto.decision,
+        reviewedBy: user.sub,
+        reviewNote: dto.reviewNote.trim(),
+        reviewedAt: now,
+      };
+      this.progressReports.set(report.id, updated);
+    } else {
+      const row = await this.reportRepo.findOneByOrFail({ id: report.id });
+      row.reviewStatus = dto.decision;
+      row.reviewedBy = user.sub;
+      row.reviewNote = dto.reviewNote.trim();
+      row.reviewedAt = new Date();
+      updated = this.toEntity(await this.reportRepo.save(row));
+    }
 
-    this.progressReports.set(report.id, updated);
-
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -212,11 +251,11 @@ export class ProjectSettlementService {
     return updated;
   }
 
-  listProjectProgressReports(
+  async listProjectProgressReports(
     user: JwtPayload,
     projectId: string,
-  ): ProjectProgressReportEntity[] {
-    const project = this.proposalRepository.findById(projectId);
+  ): Promise<ProjectProgressReportEntity[]> {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -230,16 +269,14 @@ export class ProjectSettlementService {
       );
     }
 
-    return Array.from(this.progressReports.values()).filter(
-      (r) => r.projectId === projectId,
-    );
+    return this.findReportsByProject(projectId);
   }
 
-  getProjectSettlementCertificate(
+  async getProjectSettlementCertificate(
     user: JwtPayload,
     projectId: string,
-  ): ProjectSettlementCertificateDto {
-    const project = this.proposalRepository.findById(projectId);
+  ): Promise<ProjectSettlementCertificateDto> {
+    const project = await this.proposalRepository.findById(projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -253,7 +290,7 @@ export class ProjectSettlementService {
       );
     }
 
-    const ledgerView = this.financeEscrowService.getProjectFinanceLedger(
+    const ledgerView = await this.financeEscrowService.getProjectFinanceLedger(
       user,
       projectId,
     );
@@ -287,9 +324,7 @@ export class ProjectSettlementService {
       totalEscrowDepositedVnd ===
       totalSplitDisbursedVnd + totalRefundedVnd + escrowRemainingBalanceVnd;
 
-    const reports = Array.from(this.progressReports.values()).filter(
-      (r) => r.projectId === projectId,
-    );
+    const reports = await this.findReportsByProject(projectId);
     const latestReport =
       reports.length > 0 ? reports[reports.length - 1] : null;
 
@@ -333,6 +368,52 @@ export class ProjectSettlementService {
         (project.status === ProjectStatus.COMPLETED ||
           project.status === ProjectStatus.CANCELLED),
       generatedAt: new Date().toISOString(),
+    };
+  }
+
+  private async findReportById(
+    id: string,
+  ): Promise<ProjectProgressReportEntity | null> {
+    if (!this.reportRepo) return this.progressReports.get(id) ?? null;
+    const row = await this.reportRepo.findOne({ where: { id } });
+    return row ? this.toEntity(row) : null;
+  }
+
+  private async findReportsByProject(
+    projectId: string,
+  ): Promise<ProjectProgressReportEntity[]> {
+    if (!this.reportRepo) {
+      return Array.from(this.progressReports.values()).filter(
+        (r) => r.projectId === projectId,
+      );
+    }
+    const rows = await this.reportRepo.find({
+      where: { projectId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => this.toEntity(row));
+  }
+
+  private toEntity(
+    row: ProjectSettlementReportOrmEntity,
+  ): ProjectProgressReportEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      milestoneId: row.milestoneId,
+      reportingWeek: row.reportingWeek,
+      completionPercentage: row.completionPercentage,
+      healthStatus: row.healthStatus,
+      summary: row.summary,
+      blockers: row.blockers,
+      evidenceUrl: row.evidenceUrl,
+      submittedBy: row.submittedBy,
+      submittedRole: row.submittedRole,
+      reviewStatus: row.reviewStatus,
+      reviewedBy: row.reviewedBy,
+      reviewNote: row.reviewNote,
+      reviewedAt: row.reviewedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
     };
   }
 }

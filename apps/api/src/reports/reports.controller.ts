@@ -35,7 +35,7 @@ export class ReportsController {
   }
 
   @Post('talent/me/reports')
-  @Roles(UserRole.TALENT_LEADER)
+  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER)
   createTeamReport(
     @CurrentUser() user: JwtPayload,
     @Body() input: ReportContentInput,
@@ -44,7 +44,7 @@ export class ReportsController {
   }
 
   @Patch('reports/:reportId')
-  @Roles(UserRole.MENTOR, UserRole.TALENT_LEADER)
+  @Roles(UserRole.MENTOR, UserRole.TALENT, UserRole.TALENT_LEADER)
   updateReport(
     @CurrentUser() user: JwtPayload,
     @Param('reportId') reportId: string,
@@ -54,7 +54,7 @@ export class ReportsController {
   }
 
   @Post('reports/:reportId/submit')
-  @Roles(UserRole.MENTOR, UserRole.TALENT_LEADER)
+  @Roles(UserRole.MENTOR, UserRole.TALENT, UserRole.TALENT_LEADER)
   submitReport(
     @CurrentUser() user: JwtPayload,
     @Param('reportId') reportId: string,
@@ -229,13 +229,13 @@ export class ReportsController {
   }
 
   @Get('talent/me/team/allocation-proposals')
-  @Roles(UserRole.TALENT_LEADER)
+  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER)
   listLeaderAllocationProposals(@CurrentUser() user: JwtPayload) {
     return this.reports.listLeaderAllocationProposals(user);
   }
 
   @Post('talent/me/team/allocation-proposals')
-  @Roles(UserRole.TALENT_LEADER)
+  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER)
   createAllocationProposal(
     @CurrentUser() user: JwtPayload,
     @Body() input: TeamAllocationProposalInput,
@@ -244,7 +244,7 @@ export class ReportsController {
   }
 
   @Patch('talent/me/team/allocation-proposals/:proposalId')
-  @Roles(UserRole.TALENT_LEADER)
+  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER)
   updateAllocationProposal(
     @CurrentUser() user: JwtPayload,
     @Param('proposalId') proposalId: string,
@@ -286,7 +286,7 @@ export class ReportsController {
   }
 
   @Get('talent/me/team/performance')
-  @Roles(UserRole.TALENT_LEADER)
+  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER)
   getLeaderTeamPerformance(
     @CurrentUser() user: JwtPayload,
     @Query('periodStart') periodStart: string,

@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: labodc-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-labodc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-labodc_secret_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-labodc_db}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - labodc_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-labodc} -d ${POSTGRES_DB:-labodc_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: labodc-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-labodc}:${POSTGRES_PASSWORD:-labodc_secret_2026}@postgres:5432/${POSTGRES_DB:-labodc_db}
+      DB_SYNCHRONIZE: ${DB_SYNCHRONIZE:-true}
+      DB_LOGGING: ${DB_LOGGING:-false}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-labodc_access_secret_prod_2026}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-labodc_refresh_secret_prod_2026}
+      INITIAL_SYSADMIN_PASSWORD: ${INITIAL_SYSADMIN_PASSWORD:-ChangeMe_LabOdc@2026!}
+      SEED_DEFAULT_USERS: ${SEED_DEFAULT_USERS:-true}
+      PAYMENT_MODE: ${PAYMENT_MODE:-SANDBOX}
+      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:-labodc_payos_sandbox_checksum_2026}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+    ports:
+      - "${API_PORT:-3001}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: labodc-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      VITE_API_ORIGIN: ${VITE_API_ORIGIN:-http://localhost:3001}
+    ports:
+      - "${WEB_PORT:-5173}:5173"
+
+volumes:
+  labodc_pgdata:

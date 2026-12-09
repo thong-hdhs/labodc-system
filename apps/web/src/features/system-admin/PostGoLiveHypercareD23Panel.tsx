@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface DrDrillItem {
   id: string;
@@ -32,10 +33,10 @@ export const PostGoLiveHypercareD23Panel: React.FC = () => {
     if (!accessToken) return;
     try {
       const [statusRes, drillsRes] = await Promise.all([
-        fetch('/api/v1/system-admin/hypercare/status', {
+        fetch(`${API_BASE}/system-admin/hypercare/status`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
-        fetch('/api/v1/system-admin/hypercare/dr-drills', {
+        fetch(`${API_BASE}/system-admin/hypercare/dr-drills`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
       ]);
@@ -63,7 +64,7 @@ export const PostGoLiveHypercareD23Panel: React.FC = () => {
     setError(null);
     setMessage(null);
     try {
-      const res = await fetch('/api/v1/system-admin/hypercare/dr-drills', {
+      const res = await fetch(`${API_BASE}/system-admin/hypercare/dr-drills`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -95,7 +96,7 @@ export const PostGoLiveHypercareD23Panel: React.FC = () => {
     const latestDrill = drDrills[drDrills.length - 1];
     try {
       const res = await fetch(
-        '/api/v1/system-admin/hypercare/gate-d23-defense-signoff',
+        `${API_BASE}/system-admin/hypercare/gate-d23-defense-signoff`,
         {
           method: 'POST',
           headers: {

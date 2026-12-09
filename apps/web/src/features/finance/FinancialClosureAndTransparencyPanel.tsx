@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface TransparencyReport {
   reportCode: string;
@@ -39,7 +40,7 @@ export const FinancialClosureAndTransparencyPanel: React.FC<{
     if (!accessToken) return;
     setErrorMsg(null);
     const res = await fetch(
-      'http://localhost:3000/api/v1/payments/lab-fund/transparency-report',
+      `${API_BASE}/payments/lab-fund/transparency-report`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -58,7 +59,7 @@ export const FinancialClosureAndTransparencyPanel: React.FC<{
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/projects/${projectId}/closure-dossier`,
+      `${API_BASE}/payments/projects/${projectId}/closure-dossier`,
       {
         method: 'POST',
         headers: {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface SettlementCertificate {
   certificateCode: string;
@@ -49,7 +50,7 @@ export const ProjectSettlementPanel: React.FC<{ defaultProjectId?: string }> = (
     if (!accessToken || !projectId) return;
     setErrorMsg(null);
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/projects/${projectId}/settlement-certificate`,
+      `${API_BASE}/payments/projects/${projectId}/settlement-certificate`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -67,7 +68,7 @@ export const ProjectSettlementPanel: React.FC<{ defaultProjectId?: string }> = (
     setStatusMsg(null);
     setErrorMsg(null);
 
-    const res = await fetch('http://localhost:3000/api/v1/payments/progress-reports', {
+    const res = await fetch(`${API_BASE}/payments/progress-reports`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -37,27 +37,27 @@ describe('SystemGovernanceService Unit Tests (D14 - System Governance & Immutabl
     );
   });
 
-  it('Chặn mọi nỗ lực thay đổi tỷ lệ bất biến 70/20/10 (409 Conflict)', () => {
-    expect(() =>
+  it('Chặn mọi nỗ lực thay đổi tỷ lệ bất biến 70/20/10 (409 Conflict)', async () => {
+    await expect(
       service.updateRuntimeConfig(sysAdminUser, {
         teamPercentage: 80,
         mentorPercentage: 10,
         labFundPercentage: 10,
         reasonNote: 'Thử nghiệm sửa tỷ lệ chia doanh thu.',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 
-  it('Chặn LAB_ADMIN cập nhật cấu hình hệ thống (403 Forbidden) nhưng cho phép SYSTEM_ADMIN cập nhật tham số hợp lệ', () => {
-    expect(() =>
+  it('Chặn LAB_ADMIN cập nhật cấu hình hệ thống (403 Forbidden) nhưng cho phép SYSTEM_ADMIN cập nhật tham số hợp lệ', async () => {
+    await expect(
       service.updateRuntimeConfig(labAdminUser, {
         minDurationWeeks: 6,
         maxDurationWeeks: 20,
         reasonNote: 'Lab Admin cố tình sửa cấu hình hệ thống.',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    const updated = service.updateRuntimeConfig(sysAdminUser, {
+    const updated = await service.updateRuntimeConfig(sysAdminUser, {
       minDurationWeeks: 6,
       maxDurationWeeks: 20,
       reasonNote: 'System Admin điều chỉnh thời lượng dự án học kỳ mới.',
@@ -67,14 +67,14 @@ describe('SystemGovernanceService Unit Tests (D14 - System Governance & Immutabl
     expect(updated.projectLimits.maxDurationWeeks).toBe(20);
   });
 
-  it('Chặn SYSTEM_ADMIN tự khóa tài khoản của chính mình (409 Conflict)', () => {
-    expect(() =>
+  it('Chặn SYSTEM_ADMIN tự khóa tài khoản của chính mình (409 Conflict)', async () => {
+    await expect(
       service.updateAccountGovernanceStatus(sysAdminUser, sysAdminUser.sub, {
         targetEmail: sysAdminUser.email,
         targetRole: UserRole.SYSTEM_ADMIN,
         newStatus: UserStatus.LOCKED,
         reasonNote: 'Tự khóa tài khoản quản trị viên.',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 });

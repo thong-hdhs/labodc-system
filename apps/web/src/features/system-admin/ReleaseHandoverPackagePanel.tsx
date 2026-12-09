@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface RtmItem {
   reqCode: string;
@@ -33,10 +34,10 @@ export const ReleaseHandoverPackagePanel: React.FC = () => {
   const loadHandoverData = async () => {
     if (!accessToken) return;
     const [rtmRes, gateRes] = await Promise.all([
-      fetch('http://localhost:3000/api/v1/system-admin/handover/rtm-matrix', {
+      fetch(`${API_BASE}/system-admin/handover/rtm-matrix`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
-      fetch('http://localhost:3000/api/v1/system-admin/handover/final-gate-d20', {
+      fetch(`${API_BASE}/system-admin/handover/final-gate-d20`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
     ]);
@@ -60,7 +61,7 @@ export const ReleaseHandoverPackagePanel: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      'http://localhost:3000/api/v1/system-admin/handover/packages',
+      `${API_BASE}/system-admin/handover/packages`,
       {
         method: 'POST',
         headers: {

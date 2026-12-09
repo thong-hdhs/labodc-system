@@ -22,7 +22,7 @@ describe('ProductionReadinessService Unit Tests (D19 - NFR SLA, Security Matrix 
     service = new ProductionReadinessService(payosSpike, financeEscrow);
   });
 
-  it('Đánh giá chính xác ngưỡng SLA P95 <= 500ms cho STANDARD_API và <= 1000ms cho FINANCIAL_LEDGER_API', () => {
+  it('Đánh giá chính xác ngưỡng SLA P95 <= 500ms cho STANDARD_API và <= 1000ms cho FINANCIAL_LEDGER_API', async () => {
     const stdPass = service.recordSlaBenchmark(sysAdmin, {
       endpointCategory: 'STANDARD_API',
       endpointPath: '/api/v1/projects/public',
@@ -39,7 +39,7 @@ describe('ProductionReadinessService Unit Tests (D19 - NFR SLA, Security Matrix 
     expect(finPass.withinSla).toBe(true);
     expect(finPass.thresholdP95Ms).toBe(1000);
 
-    const signoff = service.signOffProductionReadiness(sysAdmin, {
+    const signoff = await service.signOffProductionReadiness(sysAdmin, {
       releaseVersion: 'v1.0.0-rc1',
       note: 'Tất cả chỉ số SLA P95 và bảo mật đều đạt chuẩn Production.',
     });
@@ -47,18 +47,18 @@ describe('ProductionReadinessService Unit Tests (D19 - NFR SLA, Security Matrix 
     expect(signoff.slaComplianceRatePercent).toBe(100);
   });
 
-  it('Chặn ký Chứng nhận Production Readiness nếu có chỉ số API vượt ngưỡng SLA (409 Conflict)', () => {
+  it('Chặn ký Chứng nhận Production Readiness nếu có chỉ số API vượt ngưỡng SLA (409 Conflict)', async () => {
     service.recordSlaBenchmark(sysAdmin, {
       endpointCategory: 'STANDARD_API',
       endpointPath: '/api/v1/projects/public',
       observedP95Ms: 650, // Vượt ngưỡng 500ms
     });
 
-    expect(() =>
+    await expect(
       service.signOffProductionReadiness(sysAdmin, {
         releaseVersion: 'v1.0.0-rc1',
         note: 'Thử nghiệm ký khi có API vượt ngưỡng SLA.',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 });

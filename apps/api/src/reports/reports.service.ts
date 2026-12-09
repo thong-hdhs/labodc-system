@@ -32,16 +32,16 @@ export class ReportsService {
     private readonly projects: ProjectProposalRepository,
   ) {}
 
-  createMentorReport(
+  async createMentorReport(
     user: JwtPayload,
     projectId: string,
     input: ReportContentInput,
-  ): ProgressReport {
-    this.assertMentorProject(user, projectId);
+  ): Promise<ProgressReport> {
+    await this.assertMentorProject(user, projectId);
     this.validateReportInput(input);
     let teamId: string | null = null;
     if (input.teamId) {
-      const team = this.teams.getMentorTeam(user, input.teamId);
+      const team = await this.teams.getMentorTeam(user, input.teamId);
       if (team.projectId !== projectId) {
         throw new BadRequestException('Team không thuộc dự án báo cáo.');
       }
@@ -56,12 +56,18 @@ export class ReportsService {
     );
   }
 
-  createTeamReport(user: JwtPayload, input: ReportContentInput): ProgressReport {
-    if (user.role !== UserRole.TALENT_LEADER || input?.teamId) {
+  async createTeamReport(
+    user: JwtPayload,
+    input: ReportContentInput,
+  ): Promise<ProgressReport> {
+    if (
+      (user.role !== UserRole.TALENT && user.role !== UserRole.TALENT_LEADER) ||
+      input?.teamId
+    ) {
       throw new ForbiddenException('Chỉ Leader hiện tại mới được tạo báo cáo nhóm.');
     }
-    const team = this.teams.getMyTeamEntity(user.sub);
-    if (this.teams.getTeamMemberRole(team.id, user.sub) !== 'LEADER') {
+    const team = await this.teams.getMyTeamEntity(user.sub);
+    if ((await this.teams.getTeamMemberRole(team.id, user.sub)) !== 'LEADER') {
       throw new ForbiddenException('Bạn không phải Leader hiện tại của Team.');
     }
     this.validateReportInput(input);
@@ -74,13 +80,13 @@ export class ReportsService {
     );
   }
 
-  updateReport(
+  async updateReport(
     user: JwtPayload,
     reportId: string,
     input: ReportContentInput,
-  ): ProgressReport {
-    const report = this.getReport(reportId);
-    this.assertReportAuthor(user, report);
+  ): Promise<ProgressReport> {
+    const report = await this.getReport(reportId);
+    await this.assertReportAuthor(user, report);
     this.validateReportInput(input);
     if (report.authorRole === 'TALENT_LEADER' && input.teamId !== undefined) {
       throw new BadRequestException('Leader không được chỉ định lại Team của báo cáo.');
@@ -89,7 +95,7 @@ export class ReportsService {
       throw new BadRequestException('Không thể đổi Team của báo cáo đã tạo.');
     }
     if (report.authorRole === 'MENTOR' && input.teamId) {
-      const team = this.teams.getMentorTeam(user, input.teamId);
+      const team = await this.teams.getMentorTeam(user, input.teamId);
       if (team.projectId !== report.projectId || team.id !== report.teamId) {
         throw new BadRequestException('Team không thuộc phạm vi báo cáo.');
       }
@@ -97,9 +103,12 @@ export class ReportsService {
     return this.repository.updateReport(reportId, user.sub, input);
   }
 
-  submitReport(user: JwtPayload, reportId: string): ProgressReport {
-    const report = this.getReport(reportId);
-    this.assertReportAuthor(user, report);
+  async submitReport(
+    user: JwtPayload,
+    reportId: string,
+  ): Promise<ProgressReport> {
+    const report = await this.getReport(reportId);
+    await this.assertReportAuthor(user, report);
     if (!['DRAFT', 'CHANGES_REQUESTED'].includes(report.status)) {
       throw new ConflictException('Chỉ báo cáo nháp hoặc được trả lại mới có thể gửi.');
     }
@@ -114,9 +123,12 @@ export class ReportsService {
     );
   }
 
-  startReportReview(user: JwtPayload, reportId: string): ProgressReport {
-    const report = this.getReport(reportId);
-    this.assertReviewer(user, report.projectId);
+  async startReportReview(
+    user: JwtPayload,
+    reportId: string,
+  ): Promise<ProgressReport> {
+    const report = await this.getReport(reportId);
+    await this.assertReviewer(user, report.projectId);
     if (report.status !== 'SUBMITTED') {
       throw new ConflictException('Chỉ báo cáo đã gửi mới được tiếp nhận xét duyệt.');
     }
@@ -130,13 +142,13 @@ export class ReportsService {
     );
   }
 
-  requestReportChanges(
+  async requestReportChanges(
     user: JwtPayload,
     reportId: string,
     note: unknown,
-  ): ProgressReport {
-    const report = this.getReport(reportId);
-    this.assertReviewer(user, report.projectId);
+  ): Promise<ProgressReport> {
+    const report = await this.getReport(reportId);
+    await this.assertReviewer(user, report.projectId);
     if (report.status !== 'IN_REVIEW') {
       throw new ConflictException('Chỉ báo cáo đang được review mới có thể trả chỉnh sửa.');
     }
@@ -155,9 +167,12 @@ export class ReportsService {
     );
   }
 
-  approveReport(user: JwtPayload, reportId: string): ProgressReport {
-    const report = this.getReport(reportId);
-    this.assertReviewer(user, report.projectId);
+  async approveReport(
+    user: JwtPayload,
+    reportId: string,
+  ): Promise<ProgressReport> {
+    const report = await this.getReport(reportId);
+    await this.assertReviewer(user, report.projectId);
     if (report.status !== 'IN_REVIEW') {
       throw new ConflictException('Chỉ báo cáo đang được review mới có thể duyệt.');
     }
@@ -173,14 +188,20 @@ export class ReportsService {
     );
   }
 
-  listMentorReports(user: JwtPayload, projectId: string): ProgressReport[] {
-    this.assertMentorProject(user, projectId);
+  async listMentorReports(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<ProgressReport[]> {
+    await this.assertMentorProject(user, projectId);
     return this.repository.findReportsByProject(projectId);
   }
 
-  listLabReports(user: JwtPayload, projectId?: string): ProgressReport[] {
+  async listLabReports(
+    user: JwtPayload,
+    projectId?: string,
+  ): Promise<ProgressReport[]> {
     this.assertLabAdmin(user);
-    if (projectId && !this.projects.findById(projectId)) {
+    if (projectId && !(await this.projects.findById(projectId))) {
       throw new NotFoundException('Không tìm thấy dự án.');
     }
     return projectId
@@ -188,26 +209,25 @@ export class ReportsService {
       : this.repository.findAllReports();
   }
 
-  listTalentReports(user: JwtPayload): ProgressReport[] {
-    const team = this.teams.getMyTeamEntity(user.sub);
-    return this.repository
-      .findReportsByProject(team.projectId)
-      .filter((report) => report.teamId === team.id);
+  async listTalentReports(user: JwtPayload): Promise<ProgressReport[]> {
+    const team = await this.teams.getMyTeamEntity(user.sub);
+    const reports = await this.repository.findReportsByProject(team.projectId);
+    return reports.filter((report) => report.teamId === team.id);
   }
 
-  assertCanAccessReportFiles(
+  async assertCanAccessReportFiles(
     user: JwtPayload,
     reportId: string,
     action: 'READ' | 'UPLOAD',
-  ): ProgressReport {
-    const report = this.getReport(reportId);
+  ): Promise<ProgressReport> {
+    const report = await this.getReport(reportId);
     if (user.role === UserRole.LAB_ADMIN) return report;
     if (user.role === UserRole.MENTOR) {
-      this.assertMentorProject(user, report.projectId);
+      await this.assertMentorProject(user, report.projectId);
       return report;
     }
 
-    const team = this.teams.getMyTeamEntity(user.sub);
+    const team = await this.teams.getMyTeamEntity(user.sub);
     if (!report.teamId || report.teamId !== team.id) {
       throw new ForbiddenException('Bạn không có quyền truy cập tệp báo cáo này.');
     }
@@ -215,35 +235,35 @@ export class ReportsService {
       action === 'UPLOAD' &&
       (report.authorRole !== 'TALENT_LEADER' ||
         report.authorUserId !== user.sub ||
-        this.teams.getTeamMemberRole(team.id, user.sub) !== 'LEADER')
+        (await this.teams.getTeamMemberRole(team.id, user.sub)) !== 'LEADER')
     ) {
       throw new ForbiddenException('Chỉ Leader là tác giả mới được đính kèm tệp báo cáo.');
     }
     return report;
   }
 
-  getReportHistory(user: JwtPayload, reportId: string) {
-    const report = this.getReport(reportId);
+  async getReportHistory(user: JwtPayload, reportId: string) {
+    const report = await this.getReport(reportId);
     if (user.role === UserRole.LAB_ADMIN) {
       return this.repository.getReportHistory(reportId);
     }
     if (user.role === UserRole.MENTOR) {
-      this.assertMentorProject(user, report.projectId);
+      await this.assertMentorProject(user, report.projectId);
       return this.repository.getReportHistory(reportId);
     }
-    const team = this.teams.getMyTeamEntity(user.sub);
+    const team = await this.teams.getMyTeamEntity(user.sub);
     if (report.teamId !== team.id) {
       throw new ForbiddenException('Bạn không có quyền xem lịch sử báo cáo này.');
     }
     return this.repository.getReportHistory(reportId);
   }
 
-  createEvaluation(
+  async createEvaluation(
     user: JwtPayload,
     projectId: string,
     input: CreateEvaluationInput,
   ) {
-    const team = this.getMentorTeam(user, projectId);
+    const team = await this.getMentorTeam(user, projectId);
     this.validateEvaluationInput(input);
     this.assertTeamMember(team, input.subjectUserId);
     return this.repository.createEvaluation(
@@ -254,9 +274,9 @@ export class ReportsService {
     );
   }
 
-  finalizeEvaluation(user: JwtPayload, evaluationId: string) {
-    const evaluation = this.getEvaluation(evaluationId);
-    this.assertMentorProject(user, evaluation.projectId);
+  async finalizeEvaluation(user: JwtPayload, evaluationId: string) {
+    const evaluation = await this.getEvaluation(evaluationId);
+    await this.assertMentorProject(user, evaluation.projectId);
     if (evaluation.mentorUserId !== user.sub) {
       throw new ForbiddenException('Chỉ tác giả Mentor mới được chốt đánh giá.');
     }
@@ -266,8 +286,8 @@ export class ReportsService {
     return this.repository.finalizeEvaluation(evaluationId, user.sub);
   }
 
-  acknowledgeEvaluation(user: JwtPayload, evaluationId: string) {
-    const evaluation = this.getEvaluation(evaluationId);
+  async acknowledgeEvaluation(user: JwtPayload, evaluationId: string) {
+    const evaluation = await this.getEvaluation(evaluationId);
     this.assertEvaluationSubject(user, evaluation.subjectUserId);
     if (evaluation.status !== 'EVALUATION_FINAL') {
       throw new ConflictException('Chỉ có thể xác nhận đánh giá đã được Mentor chốt.');
@@ -275,12 +295,12 @@ export class ReportsService {
     return this.repository.acknowledgeEvaluation(evaluationId, user.sub);
   }
 
-  submitEvaluationFeedback(
+  async submitEvaluationFeedback(
     user: JwtPayload,
     evaluationId: string,
     feedback: unknown,
   ) {
-    const evaluation = this.getEvaluation(evaluationId);
+    const evaluation = await this.getEvaluation(evaluationId);
     this.assertEvaluationSubject(user, evaluation.subjectUserId);
     if (evaluation.status !== 'EVALUATION_FINAL') {
       throw new ConflictException('Chỉ có thể phản hồi đánh giá đã được Mentor chốt.');
@@ -295,19 +315,19 @@ export class ReportsService {
     );
   }
 
-  listMentorEvaluations(user: JwtPayload, projectId: string) {
-    this.assertMentorProject(user, projectId);
+  async listMentorEvaluations(user: JwtPayload, projectId: string) {
+    await this.assertMentorProject(user, projectId);
     return this.repository.findEvaluationsByProject(projectId);
   }
 
-  listLabEvaluations(user: JwtPayload, projectId?: string) {
+  async listLabEvaluations(user: JwtPayload, projectId?: string) {
     this.assertLabAdmin(user);
-    if (projectId && !this.projects.findById(projectId)) {
+    if (projectId && !(await this.projects.findById(projectId))) {
       throw new NotFoundException('Không tìm thấy dự án.');
     }
     const evaluations = projectId
-      ? this.repository.findEvaluationsByProject(projectId)
-      : this.repository.findAllEvaluations();
+      ? await this.repository.findEvaluationsByProject(projectId)
+      : await this.repository.findAllEvaluations();
     return evaluations.map((evaluation) => ({
       id: evaluation.id,
       projectId: evaluation.projectId,
@@ -324,22 +344,21 @@ export class ReportsService {
     }));
   }
 
-  listTalentEvaluations(user: JwtPayload) {
-    return this.repository
-      .findAllEvaluations()
-      .filter(
-        (evaluation) =>
-          evaluation.subjectUserId === user.sub &&
-          evaluation.status === 'EVALUATION_FINAL',
-      );
+  async listTalentEvaluations(user: JwtPayload) {
+    const evaluations = await this.repository.findAllEvaluations();
+    return evaluations.filter(
+      (evaluation) =>
+        evaluation.subjectUserId === user.sub &&
+        evaluation.status === 'EVALUATION_FINAL',
+    );
   }
 
-  createContribution(
+  async createContribution(
     user: JwtPayload,
     projectId: string,
     input: CreateContributionInput,
   ) {
-    const team = this.getMentorTeam(user, projectId);
+    const team = await this.getMentorTeam(user, projectId);
     this.validateContributionInput(input);
     this.assertTeamMember(team, input.userId);
     return this.repository.createContribution(
@@ -350,16 +369,16 @@ export class ReportsService {
     );
   }
 
-  listMentorContributions(user: JwtPayload, projectId: string) {
-    this.assertMentorProject(user, projectId);
-    return this.repository
-      .findContributionsByProject(projectId)
-      .filter((record) => record.teamId === this.getMentorTeam(user, projectId).id);
+  async listMentorContributions(user: JwtPayload, projectId: string) {
+    await this.assertMentorProject(user, projectId);
+    const team = await this.getMentorTeam(user, projectId);
+    const records = await this.repository.findContributionsByProject(projectId);
+    return records.filter((record) => record.teamId === team.id);
   }
 
-  listLabContributions(user: JwtPayload, projectId?: string) {
+  async listLabContributions(user: JwtPayload, projectId?: string) {
     this.assertLabAdmin(user);
-    if (projectId && !this.projects.findById(projectId)) {
+    if (projectId && !(await this.projects.findById(projectId))) {
       throw new NotFoundException('Không tìm thấy dự án.');
     }
     return projectId
@@ -367,27 +386,28 @@ export class ReportsService {
       : this.repository.findAllContributions();
   }
 
-  listTalentContributions(user: JwtPayload) {
-    return this.repository
-      .findAllContributions()
-      .filter((record) => record.userId === user.sub);
+  async listTalentContributions(user: JwtPayload) {
+    const records = await this.repository.findAllContributions();
+    return records.filter((record) => record.userId === user.sub);
   }
 
-  listLeaderAllocationProposals(user: JwtPayload) {
-    const team = this.getLeaderTeam(user);
+  async listLeaderAllocationProposals(user: JwtPayload) {
+    const team = await this.getLeaderTeam(user);
     return this.repository.findAllocationProposalsByTeam(team.id);
   }
 
-  createAllocationProposal(
+  async createAllocationProposal(
     user: JwtPayload,
     input: TeamAllocationProposalInput,
-  ): TeamAllocationProposal {
-    const team = this.getLeaderTeam(user);
+  ): Promise<TeamAllocationProposal> {
+    const team = await this.getLeaderTeam(user);
     this.validateAllocationProposalInput(
       input,
       team.members.map((member) => member.userId),
     );
-    const reviewerUserId = this.teams.getAssignedMentorUserId(team.projectId);
+    const reviewerUserId = await this.teams.getAssignedMentorUserId(
+      team.projectId,
+    );
     return this.repository.createAllocationProposal(
       team.projectId,
       team.id,
@@ -399,13 +419,13 @@ export class ReportsService {
     );
   }
 
-  updateAllocationProposal(
+  async updateAllocationProposal(
     user: JwtPayload,
     proposalId: string,
     input: TeamAllocationProposalInput,
-  ): TeamAllocationProposal {
-    const proposal = this.getAllocationProposal(proposalId);
-    const team = this.getLeaderTeam(user);
+  ): Promise<TeamAllocationProposal> {
+    const proposal = await this.getAllocationProposal(proposalId);
+    const team = await this.getLeaderTeam(user);
     if (proposal.teamId !== team.id) {
       throw new ForbiddenException('Đề xuất không thuộc Team hiện tại của Leader.');
     }
@@ -413,7 +433,9 @@ export class ReportsService {
       input,
       team.members.map((member) => member.userId),
     );
-    const reviewerUserId = this.teams.getAssignedMentorUserId(team.projectId);
+    const reviewerUserId = await this.teams.getAssignedMentorUserId(
+      team.projectId,
+    );
     return this.repository.updateAllocationProposal(
       proposalId,
       user.sub,
@@ -424,18 +446,18 @@ export class ReportsService {
     );
   }
 
-  listMentorAllocationProposals(user: JwtPayload, teamId: string) {
-    const team = this.teams.getMentorTeam(user, teamId);
+  async listMentorAllocationProposals(user: JwtPayload, teamId: string) {
+    const team = await this.teams.getMentorTeam(user, teamId);
     return this.repository.findAllocationProposalsByTeam(team.id);
   }
 
-  approveAllocationProposal(
+  async approveAllocationProposal(
     user: JwtPayload,
     proposalId: string,
-  ): TeamAllocationProposal {
-    const proposal = this.getAllocationProposal(proposalId);
-    this.assertAllocationProposalReviewer(user, proposal);
-    this.assertProposalTeamIsCurrent(user, proposal);
+  ): Promise<TeamAllocationProposal> {
+    const proposal = await this.getAllocationProposal(proposalId);
+    await this.assertAllocationProposalReviewer(user, proposal);
+    await this.assertProposalTeamIsCurrent(user, proposal);
     return this.repository.transitionAllocationProposal(
       proposalId,
       user.sub,
@@ -445,14 +467,14 @@ export class ReportsService {
     );
   }
 
-  requestAllocationProposalChanges(
+  async requestAllocationProposalChanges(
     user: JwtPayload,
     proposalId: string,
     note: unknown,
-  ): TeamAllocationProposal {
-    const proposal = this.getAllocationProposal(proposalId);
-    this.assertAllocationProposalReviewer(user, proposal);
-    this.assertProposalTeamIsCurrent(user, proposal);
+  ): Promise<TeamAllocationProposal> {
+    const proposal = await this.getAllocationProposal(proposalId);
+    await this.assertAllocationProposalReviewer(user, proposal);
+    await this.assertProposalTeamIsCurrent(user, proposal);
     if (!this.isText(note, 3, FEEDBACK_LIMIT)) {
       throw new BadRequestException('Ghi chú yêu cầu chỉnh sửa phải từ 3 đến 2000 ký tự.');
     }
@@ -465,81 +487,89 @@ export class ReportsService {
     );
   }
 
-  getLeaderTeamPerformance(
+  async getLeaderTeamPerformance(
     user: JwtPayload,
     periodStart: unknown,
     periodEnd: unknown,
-  ): TeamPerformanceSummary {
-    const team = this.getLeaderTeam(user);
+  ): Promise<TeamPerformanceSummary> {
+    const team = await this.getLeaderTeam(user);
     return this.buildTeamPerformanceSummary(team, periodStart, periodEnd);
   }
 
-  getMentorTeamPerformance(
+  async getMentorTeamPerformance(
     user: JwtPayload,
     teamId: string,
     periodStart: unknown,
     periodEnd: unknown,
-  ): TeamPerformanceSummary {
-    const team = this.teams.getMentorTeam(user, teamId);
+  ): Promise<TeamPerformanceSummary> {
+    const team = await this.teams.getMentorTeam(user, teamId);
     return this.buildTeamPerformanceSummary(team, periodStart, periodEnd);
   }
 
-  private getReport(reportId: string): ProgressReport {
-    const report = this.repository.findReportById(reportId);
+  private async getReport(reportId: string): Promise<ProgressReport> {
+    const report = await this.repository.findReportById(reportId);
     if (!report) throw new NotFoundException('Không tìm thấy báo cáo.');
     return report;
   }
 
-  private getEvaluation(evaluationId: string) {
-    const evaluation = this.repository.findEvaluationById(evaluationId);
+  private async getEvaluation(evaluationId: string) {
+    const evaluation = await this.repository.findEvaluationById(evaluationId);
     if (!evaluation) throw new NotFoundException('Không tìm thấy đánh giá.');
     return evaluation;
   }
 
-  private getAllocationProposal(proposalId: string): TeamAllocationProposal {
-    const proposal = this.repository.findAllocationProposalById(proposalId);
+  private async getAllocationProposal(
+    proposalId: string,
+  ): Promise<TeamAllocationProposal> {
+    const proposal = await this.repository.findAllocationProposalById(
+      proposalId,
+    );
     if (!proposal) throw new NotFoundException('Không tìm thấy đề xuất phân bổ.');
     return proposal;
   }
 
-  private getLeaderTeam(user: JwtPayload): TeamEntity {
-    if (user.role !== UserRole.TALENT_LEADER) {
+  private async getLeaderTeam(user: JwtPayload): Promise<TeamEntity> {
+    if (user.role !== UserRole.TALENT && user.role !== UserRole.TALENT_LEADER) {
       throw new ForbiddenException('Chỉ Leader hiện tại mới được truy cập chức năng này.');
     }
-    const team = this.teams.getMyTeamEntity(user.sub);
+    const team = await this.teams.getMyTeamEntity(user.sub);
     if (
       team.status !== 'ACTIVE' ||
-      this.teams.getTeamMemberRole(team.id, user.sub) !== 'LEADER'
+      (await this.teams.getTeamMemberRole(team.id, user.sub)) !== 'LEADER'
     ) {
       throw new ForbiddenException('Chỉ Leader hiện tại của Team đang hoạt động mới được phép.');
     }
     return team;
   }
 
-  private assertAllocationProposalReviewer(
+  private async assertAllocationProposalReviewer(
     user: JwtPayload,
     proposal: TeamAllocationProposal,
-  ): void {
+  ): Promise<void> {
     if (user.role !== UserRole.MENTOR) {
       throw new ForbiddenException('Chỉ Mentor được phân công mới được duyệt đề xuất.');
     }
-    this.teams.assertMentorProject(user, proposal.projectId);
+    await this.teams.assertMentorProject(user, proposal.projectId);
     if (proposal.reviewerUserId !== user.sub) {
       throw new ForbiddenException('Chỉ Mentor được ghi nhận trên đề xuất mới được xử lý.');
     }
   }
 
-  private assertProposalTeamIsCurrent(
+  private async assertProposalTeamIsCurrent(
     user: JwtPayload,
     proposal: TeamAllocationProposal,
-  ): void {
-    const team = this.teams.getMentorTeamForProject(user, proposal.projectId);
+  ): Promise<void> {
+    const team = await this.teams.getMentorTeamForProject(
+      user,
+      proposal.projectId,
+    );
     const currentMemberIds = team.members.map((member) => member.userId).sort();
     if (
       team.status !== 'ACTIVE' ||
       team.id !== proposal.teamId ||
       team.updatedAt !== proposal.teamUpdatedAt ||
-      this.teams.getTeamMemberRole(team.id, proposal.proposerUserId) !== 'LEADER' ||
+      (await this.teams.getTeamMemberRole(team.id, proposal.proposerUserId)) !==
+        'LEADER' ||
       currentMemberIds.length !== proposal.memberUserIds.length ||
       currentMemberIds.some(
         (userId, index) => userId !== proposal.memberUserIds[index],
@@ -593,11 +623,11 @@ export class ReportsService {
     }
   }
 
-  private buildTeamPerformanceSummary(
+  private async buildTeamPerformanceSummary(
     team: TeamEntity,
     periodStart: unknown,
     periodEnd: unknown,
-  ): TeamPerformanceSummary {
+  ): Promise<TeamPerformanceSummary> {
     if (
       typeof periodStart !== 'string' ||
       typeof periodEnd !== 'string' ||
@@ -608,25 +638,25 @@ export class ReportsService {
     const start = periodStart;
     const end = periodEnd;
     const memberUserIds = new Set(team.members.map((member) => member.userId));
-    const contributions = this.repository
-      .findContributionsByProject(team.projectId)
-      .filter(
-        (record) =>
-          record.teamId === team.id &&
-          memberUserIds.has(record.userId) &&
-          record.periodStart <= end &&
-          record.periodEnd >= start,
-      );
-    const evaluations = this.repository
-      .findEvaluationsByProject(team.projectId)
-      .filter(
-        (evaluation) =>
-          evaluation.teamId === team.id &&
-          memberUserIds.has(evaluation.subjectUserId) &&
-          evaluation.status === 'EVALUATION_FINAL' &&
-          evaluation.periodStart <= end &&
-          evaluation.periodEnd >= start,
-      );
+    const contributions = (
+      await this.repository.findContributionsByProject(team.projectId)
+    ).filter(
+      (record) =>
+        record.teamId === team.id &&
+        memberUserIds.has(record.userId) &&
+        record.periodStart <= end &&
+        record.periodEnd >= start,
+    );
+    const evaluations = (
+      await this.repository.findEvaluationsByProject(team.projectId)
+    ).filter(
+      (evaluation) =>
+        evaluation.teamId === team.id &&
+        memberUserIds.has(evaluation.subjectUserId) &&
+        evaluation.status === 'EVALUATION_FINAL' &&
+        evaluation.periodStart <= end &&
+        evaluation.periodEnd >= start,
+    );
     const members = team.members.map((member) => {
       const memberContributions = contributions
         .filter((record) => record.userId === member.userId)
@@ -656,26 +686,35 @@ export class ReportsService {
     };
   }
 
-  private getMentorTeam(user: JwtPayload, projectId: string): TeamEntity {
-    this.assertMentorProject(user, projectId);
+  private async getMentorTeam(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<TeamEntity> {
+    await this.assertMentorProject(user, projectId);
     return this.teams.getMentorTeamForProject(user, projectId);
   }
 
-  private assertMentorProject(user: JwtPayload, projectId: string): void {
+  private async assertMentorProject(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<void> {
     if (user.role !== UserRole.MENTOR) {
       throw new ForbiddenException('Chỉ Mentor được phân công mới có quyền.');
     }
-    this.teams.assertMentorProject(user, projectId);
+    await this.teams.assertMentorProject(user, projectId);
   }
 
-  private assertReviewer(user: JwtPayload, projectId: string): void {
+  private async assertReviewer(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<void> {
     if (user.role === UserRole.MENTOR) {
-      this.assertMentorProject(user, projectId);
+      await this.assertMentorProject(user, projectId);
       return;
     }
     if (user.role === UserRole.LAB_ADMIN) {
       this.assertLabAdmin(user);
-      if (!this.projects.findById(projectId)) {
+      if (!(await this.projects.findById(projectId))) {
         throw new NotFoundException('Không tìm thấy dự án.');
       }
       return;
@@ -689,21 +728,27 @@ export class ReportsService {
     }
   }
 
-  private assertReportAuthor(user: JwtPayload, report: ProgressReport): void {
-    if (
-      user.sub !== report.authorUserId ||
-      user.role !== report.authorRole
-    ) {
+  private async assertReportAuthor(
+    user: JwtPayload,
+    report: ProgressReport,
+  ): Promise<void> {
+    if (user.sub !== report.authorUserId) {
       throw new ForbiddenException('Chỉ tác giả báo cáo mới được chỉnh sửa hoặc gửi.');
     }
     if (report.authorRole === 'MENTOR') {
-      this.assertMentorProject(user, report.projectId);
+      if (user.role !== UserRole.MENTOR) {
+        throw new ForbiddenException('Chỉ tác giả báo cáo mới được chỉnh sửa hoặc gửi.');
+      }
+      await this.assertMentorProject(user, report.projectId);
       return;
     }
-    const team = this.teams.getMyTeamEntity(user.sub);
+    if (user.role !== UserRole.TALENT && user.role !== UserRole.TALENT_LEADER) {
+      throw new ForbiddenException('Chỉ Leader hiện tại của Team mới được gửi báo cáo.');
+    }
+    const team = await this.teams.getMyTeamEntity(user.sub);
     if (
       team.id !== report.teamId ||
-      this.teams.getTeamMemberRole(team.id, user.sub) !== 'LEADER'
+      (await this.teams.getTeamMemberRole(team.id, user.sub)) !== 'LEADER'
     ) {
       throw new ForbiddenException('Chỉ Leader hiện tại của Team mới được gửi báo cáo.');
     }
@@ -715,7 +760,10 @@ export class ReportsService {
     }
   }
 
-  private assertEvaluationSubject(user: JwtPayload, subjectUserId: string): void {
+  private assertEvaluationSubject(
+    user: JwtPayload,
+    subjectUserId: string,
+  ): void {
     if (
       (user.role !== UserRole.TALENT &&
         user.role !== UserRole.TALENT_LEADER) ||
@@ -799,7 +847,11 @@ export class ReportsService {
     );
   }
 
-  private isText(value: unknown, minLength: number, maxLength: number): value is string {
+  private isText(
+    value: unknown,
+    minLength: number,
+    maxLength: number,
+  ): value is string {
     return (
       typeof value === 'string' &&
       value.trim().length >= minLength &&

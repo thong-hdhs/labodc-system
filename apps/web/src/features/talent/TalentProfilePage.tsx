@@ -1,5 +1,6 @@
 import React, { FormEvent, useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 import { FileAttachmentsPanel } from '../files/FileAttachmentsPanel';
 
 interface TalentProfile {
@@ -56,7 +57,7 @@ export const TalentProfilePage: React.FC = () => {
         return;
       }
       try {
-        const response = await fetch('http://localhost:3000/api/v1/talent/me/profile', {
+        const response = await fetch(`${API_BASE}/talent/me/profile`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
         if (!response.ok) {
@@ -92,7 +93,7 @@ export const TalentProfilePage: React.FC = () => {
     setError('');
     setNotice('');
     try {
-      const response = await fetch('http://localhost:3000/api/v1/talent/me/profile', {
+      const response = await fetch(`${API_BASE}/talent/me/profile`, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${accessToken}`,

@@ -1,15 +1,36 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { optionalTypeOrmFeature } from '../database/database.module';
+import {
+  ApplicationOrmEntity,
+  ApplicationReviewEventOrmEntity,
+  ApplicationStateHistoryOrmEntity,
+  MentorAssignmentHistoryOrmEntity,
+  MentorAssignmentOrmEntity,
+  MentorInvitationOrmEntity,
+} from '../database/entities/applications.entities';
 import { ProjectsModule } from '../projects/projects.module';
 import { TalentModule } from '../talent/talent.module';
 import { ApplicationRepository } from './application.repository';
-import { MentorAssignmentRepository } from './mentor-assignment.repository';
-import { MentorInvitationRepository } from './mentor-invitation.repository';
 import { ApplicationsController } from './applications.controller';
 import { ApplicationsService } from './applications.service';
+import { MentorAssignmentRepository } from './mentor-assignment.repository';
+import { MentorInvitationRepository } from './mentor-invitation.repository';
 
 @Module({
-  imports: [AuthModule, ProjectsModule, TalentModule],
+  imports: [
+    ...optionalTypeOrmFeature([
+      ApplicationOrmEntity,
+      ApplicationStateHistoryOrmEntity,
+      ApplicationReviewEventOrmEntity,
+      MentorAssignmentOrmEntity,
+      MentorAssignmentHistoryOrmEntity,
+      MentorInvitationOrmEntity,
+    ]),
+    AuthModule,
+    ProjectsModule,
+    TalentModule,
+  ],
   controllers: [ApplicationsController],
   providers: [
     ApplicationRepository,

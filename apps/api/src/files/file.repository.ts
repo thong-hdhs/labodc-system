@@ -1,5 +1,10 @@
-import { Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import {
+  FileAccessHistoryOrmEntity,
+  FileAssetOrmEntity,
+} from '../database/entities/files.entities';
 import { FileAsset } from './file.types';
 
 export const FILE_REPOSITORY = Symbol('FILE_REPOSITORY');
@@ -22,111 +27,87 @@ export interface FileRepository {
   recordDownloadUrlIssued(id: string, actorUserId: string): Promise<void>;
 }
 
-interface FileAssetRow {
-  id: string;
-  owner_user_id: string;
-  category: FileAsset['category'];
-  file_name: string;
-  mime_type: string;
-  size_bytes: string | number;
-  task_id: string | null;
-  report_id: string | null;
-  project_id: string | null;
-  team_id: string | null;
-  cloudinary_public_id: string;
-  resource_type: FileAsset['resourceType'];
-  format: string;
-  status: FileAsset['status'];
-  created_at: Date;
-  uploaded_at: Date | null;
-}
-
 @Injectable()
-export class PostgresFileRepository implements FileRepository, OnModuleDestroy {
-  private readonly pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-  });
+export class PostgresFileRepository implements FileRepository {
+  private readonly fallback = new InMemoryFileRepository();
+
+  constructor(
+    @Optional()
+    @InjectRepository(FileAssetOrmEntity)
+    private readonly assetRepo?: Repository<FileAssetOrmEntity>,
+    @Optional()
+    @InjectRepository(FileAccessHistoryOrmEntity)
+    private readonly historyRepo?: Repository<FileAccessHistoryOrmEntity>,
+  ) {}
 
   async create(asset: FileAsset): Promise<FileAsset> {
-    const result = await this.pool.query<FileAssetRow>(
-      `INSERT INTO file_assets (
-         id, owner_user_id, category, file_name, mime_type, size_bytes,
-         task_id, report_id, project_id, team_id, cloudinary_public_id,
-         resource_type, format, status, created_at, uploaded_at
-       )
-       VALUES (
-         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
-       )
-       RETURNING *`,
-      [
-        asset.id,
-        asset.ownerUserId,
-        asset.category,
-        asset.fileName,
-        asset.mimeType,
-        asset.sizeBytes,
-        asset.taskId,
-        asset.reportId,
-        asset.projectId,
-        asset.teamId,
-        asset.publicId,
-        asset.resourceType,
-        asset.format,
-        asset.status,
-        asset.createdAt,
-        asset.uploadedAt,
-      ],
+    if (!this.assetRepo) return this.fallback.create(asset);
+
+    const saved = await this.assetRepo.save(
+      this.assetRepo.create({
+        id: asset.id,
+        ownerUserId: asset.ownerUserId,
+        category: asset.category,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType,
+        sizeBytes: asset.sizeBytes,
+        taskId: asset.taskId,
+        reportId: asset.reportId,
+        projectId: asset.projectId,
+        teamId: asset.teamId,
+        publicId: asset.publicId,
+        resourceType: asset.resourceType,
+        format: asset.format,
+        status: asset.status,
+        uploadedAt: asset.uploadedAt ? new Date(asset.uploadedAt) : null,
+      }),
     );
-    return this.toAsset(result.rows[0]);
+    return this.toAsset(saved);
   }
 
   async findById(id: string): Promise<FileAsset | null> {
-    const result = await this.pool.query<FileAssetRow>(
-      'SELECT * FROM file_assets WHERE id = $1',
-      [id],
-    );
-    return result.rows[0] ? this.toAsset(result.rows[0]) : null;
+    if (!this.assetRepo) return this.fallback.findById(id);
+    const row = await this.assetRepo.findOne({ where: { id } });
+    return row ? this.toAsset(row) : null;
   }
 
   async findByOwner(
     ownerUserId: string,
     categories?: FileAsset['category'][],
   ): Promise<FileAsset[]> {
-    const result = categories?.length
-      ? await this.pool.query<FileAssetRow>(
-          `SELECT * FROM file_assets
-           WHERE owner_user_id = $1 AND category = ANY($2::varchar[])
-             AND status = 'UPLOADED'
-           ORDER BY created_at DESC`,
-          [ownerUserId, categories],
-        )
-      : await this.pool.query<FileAssetRow>(
-          `SELECT * FROM file_assets
-           WHERE owner_user_id = $1 AND status = 'UPLOADED'
-           ORDER BY created_at DESC`,
-          [ownerUserId],
-        );
-    return result.rows.map((row) => this.toAsset(row));
+    if (!this.assetRepo) return this.fallback.findByOwner(ownerUserId, categories);
+    const rows = await this.assetRepo.find({
+      where: categories?.length
+        ? {
+            ownerUserId,
+            category: In(categories),
+            status: 'UPLOADED',
+          }
+        : {
+            ownerUserId,
+            status: 'UPLOADED',
+          },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((row) => this.toAsset(row));
   }
 
   async findByTask(taskId: string): Promise<FileAsset[]> {
-    const result = await this.pool.query<FileAssetRow>(
-      `SELECT * FROM file_assets
-       WHERE task_id = $1 AND status = 'UPLOADED'
-       ORDER BY created_at DESC`,
-      [taskId],
-    );
-    return result.rows.map((row) => this.toAsset(row));
+    if (!this.assetRepo) return this.fallback.findByTask(taskId);
+    const rows = await this.assetRepo.find({
+      where: { taskId, status: 'UPLOADED' },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((row) => this.toAsset(row));
   }
 
   async findByReport(reportId: string): Promise<FileAsset[]> {
-    const result = await this.pool.query<FileAssetRow>(
-      `SELECT * FROM file_assets
-       WHERE report_id = $1 AND status = 'UPLOADED'
-       ORDER BY created_at DESC`,
-      [reportId],
-    );
-    return result.rows.map((row) => this.toAsset(row));
+    if (!this.assetRepo) return this.fallback.findByReport(reportId);
+    const rows = await this.assetRepo.find({
+      where: { reportId, status: 'UPLOADED' },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((row) => this.toAsset(row));
   }
 
   async markUploaded(
@@ -135,74 +116,64 @@ export class PostgresFileRepository implements FileRepository, OnModuleDestroy {
     format: string,
     actorUserId: string,
   ): Promise<FileAsset> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await client.query<FileAssetRow>(
-        `UPDATE file_assets
-         SET size_bytes = $2, format = $3, status = 'UPLOADED',
-             uploaded_at = NOW()
-         WHERE id = $1 AND status = 'PENDING_UPLOAD'
-         RETURNING *`,
-        [id, actualBytes, format],
-      );
-      if (!result.rows[0]) {
-        const existing = await client.query<FileAssetRow>(
-          'SELECT * FROM file_assets WHERE id = $1 FOR UPDATE',
-          [id],
-        );
-        if (!existing.rows[0]) throw new NotFoundException('Không tìm thấy tệp.');
-        if (existing.rows[0].status !== 'UPLOADED') {
-          throw new Error('Không thể hoàn tất trạng thái tệp.');
-        }
-        await client.query('COMMIT');
-        return this.toAsset(existing.rows[0]);
-      }
-      await client.query(
-        `INSERT INTO file_access_history (file_id, actor_user_id, action)
-         VALUES ($1, $2, 'UPLOAD_COMPLETED')`,
-        [id, actorUserId],
-      );
-      await client.query('COMMIT');
-      return this.toAsset(result.rows[0]);
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
+    if (!this.assetRepo || !this.historyRepo) {
+      return this.fallback.markUploaded(id, actualBytes, format, actorUserId);
     }
+
+    const existing = await this.assetRepo.findOne({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy tệp.');
+    }
+    if (existing.status === 'UPLOADED') {
+      return this.toAsset(existing);
+    }
+    existing.sizeBytes = actualBytes;
+    existing.format = format;
+    existing.status = 'UPLOADED';
+    existing.uploadedAt = new Date();
+
+    const saved = await this.assetRepo.save(existing);
+    await this.historyRepo.save(
+      this.historyRepo.create({
+        fileId: id,
+        actorUserId,
+        action: 'UPLOAD_COMPLETED',
+      }),
+    );
+    return this.toAsset(saved);
   }
 
   async recordDownloadUrlIssued(id: string, actorUserId: string): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO file_access_history (file_id, actor_user_id, action)
-       VALUES ($1, $2, 'DOWNLOAD_URL_ISSUED')`,
-      [id, actorUserId],
+    if (!this.historyRepo) {
+      return this.fallback.recordDownloadUrlIssued(id, actorUserId);
+    }
+    await this.historyRepo.save(
+      this.historyRepo.create({
+        fileId: id,
+        actorUserId,
+        action: 'DOWNLOAD_URL_ISSUED',
+      }),
     );
   }
 
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
-  }
-
-  private toAsset(row: FileAssetRow): FileAsset {
+  private toAsset(row: FileAssetOrmEntity): FileAsset {
     return {
       id: row.id,
-      ownerUserId: row.owner_user_id,
+      ownerUserId: row.ownerUserId,
       category: row.category,
-      fileName: row.file_name,
-      mimeType: row.mime_type,
-      sizeBytes: Number(row.size_bytes),
-      taskId: row.task_id,
-      reportId: row.report_id,
-      projectId: row.project_id,
-      teamId: row.team_id,
-      publicId: row.cloudinary_public_id,
-      resourceType: row.resource_type,
+      fileName: row.fileName,
+      mimeType: row.mimeType,
+      sizeBytes: Number(row.sizeBytes),
+      taskId: row.taskId,
+      reportId: row.reportId,
+      projectId: row.projectId,
+      teamId: row.teamId,
+      publicId: row.publicId,
+      resourceType: row.resourceType,
       format: row.format,
       status: row.status,
-      createdAt: row.created_at.toISOString(),
-      uploadedAt: row.uploaded_at?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      uploadedAt: row.uploadedAt?.toISOString() ?? null,
     };
   }
 }
@@ -237,19 +208,27 @@ export class InMemoryFileRepository implements FileRepository {
       .filter(
         (asset) =>
           asset.ownerUserId === ownerUserId &&
-          (!categories || categories.includes(asset.category)) &&
-          asset.status === 'UPLOADED',
+          asset.status === 'UPLOADED' &&
+          (!categories?.length || categories.includes(asset.category)),
       )
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((asset) => ({ ...asset }));
   }
 
   async findByTask(taskId: string): Promise<FileAsset[]> {
-    return this.findUploaded((asset) => asset.taskId === taskId);
+    return [...this.assets.values()]
+      .filter((asset) => asset.taskId === taskId && asset.status === 'UPLOADED')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((asset) => ({ ...asset }));
   }
 
   async findByReport(reportId: string): Promise<FileAsset[]> {
-    return this.findUploaded((asset) => asset.reportId === reportId);
+    return [...this.assets.values()]
+      .filter(
+        (asset) => asset.reportId === reportId && asset.status === 'UPLOADED',
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((asset) => ({ ...asset }));
   }
 
   async markUploaded(
@@ -258,10 +237,15 @@ export class InMemoryFileRepository implements FileRepository {
     format: string,
     actorUserId: string,
   ): Promise<FileAsset> {
-    const asset = this.requireAsset(id);
-    if (asset.status === 'UPLOADED') return { ...asset };
+    const existing = this.assets.get(id);
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy tệp.');
+    }
+    if (existing.status === 'UPLOADED') {
+      return { ...existing };
+    }
     const updated: FileAsset = {
-      ...asset,
+      ...existing,
       sizeBytes: actualBytes,
       format,
       status: 'UPLOADED',
@@ -273,8 +257,11 @@ export class InMemoryFileRepository implements FileRepository {
   }
 
   async recordDownloadUrlIssued(id: string, actorUserId: string): Promise<void> {
-    this.requireAsset(id);
     this.appendAccessEvent(id, actorUserId, 'DOWNLOAD_URL_ISSUED');
+  }
+
+  getAccessHistory(id: string) {
+    return [...(this.accessEvents.get(id) ?? [])];
   }
 
   clearAll(): void {
@@ -282,26 +269,17 @@ export class InMemoryFileRepository implements FileRepository {
     this.accessEvents.clear();
   }
 
-  private findUploaded(predicate: (asset: FileAsset) => boolean): FileAsset[] {
-    return [...this.assets.values()]
-      .filter((asset) => asset.status === 'UPLOADED' && predicate(asset))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-      .map((asset) => ({ ...asset }));
-  }
-
-  private requireAsset(id: string): FileAsset {
-    const asset = this.assets.get(id);
-    if (!asset) throw new NotFoundException('Không tìm thấy tệp.');
-    return asset;
-  }
-
   private appendAccessEvent(
-    id: string,
+    fileId: string,
     actorUserId: string,
     action: 'UPLOAD_COMPLETED' | 'DOWNLOAD_URL_ISSUED',
   ): void {
-    const history = this.accessEvents.get(id) ?? [];
-    history.push({ actorUserId, action, createdAt: new Date().toISOString() });
-    this.accessEvents.set(id, history);
+    const events = this.accessEvents.get(fileId) ?? [];
+    events.push({
+      actorUserId,
+      action,
+      createdAt: new Date().toISOString(),
+    });
+    this.accessEvents.set(fileId, events);
   }
 }

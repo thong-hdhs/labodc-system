@@ -23,7 +23,7 @@ describe('MobileEvaluationBridgeService (Day 26 Unit Tests)', () => {
 
   beforeEach(() => {
     mockFinanceEscrowService = {
-      getGlobalReconciliationSummary: jest.fn().mockReturnValue({
+      getGlobalReconciliationSummary: jest.fn().mockResolvedValue({
         ledgerTotals: {
           totalEscrowDeposited: 20000003,
           totalDisbursed702010: 20000003,
@@ -49,7 +49,7 @@ describe('MobileEvaluationBridgeService (Day 26 Unit Tests)', () => {
     );
   });
 
-  it('Unit-EVAL-D26-01: Chặn tổng tỷ lệ đóng góp khác 100% và đối soát chính xác phần dư quỹ 70% cho thành viên cuối', () => {
+  it('Unit-EVAL-D26-01: Chặn tổng tỷ lệ đóng góp khác 100% và đối soát chính xác phần dư quỹ 70% cho thành viên cuối', async () => {
     expect(() =>
       service.reconcileEvaluationToPayout(labAdminUser, {
         projectCode: 'PRJ-D26-01',
@@ -95,14 +95,14 @@ describe('MobileEvaluationBridgeService (Day 26 Unit Tests)', () => {
     expect(recon.allocatedMembersSumVnd).toBe(7000002);
     expect(recon.labPool10Vnd).toBe(1000001);
 
-    expect(() =>
+    await expect(
       service.signOffGateD26(labAdminUser, {
         reconciliationId: recon.id,
         signoffNote: 'Lab Admin cố ký đóng cổng Gate D26',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    const signoff = service.signOffGateD26(sysAdminUser, {
+    const signoff = await service.signOffGateD26(sysAdminUser, {
       reconciliationId: recon.id,
       signoffNote:
         'Nghiệm thu liên thông Đánh giá Hiệu suất Mobile với Sổ cái 70% thành công',

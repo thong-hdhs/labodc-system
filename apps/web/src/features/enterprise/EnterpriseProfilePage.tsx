@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface EnterpriseProfileForm {
   id?: string;
@@ -35,7 +36,7 @@ export const EnterpriseProfilePage: React.FC = () => {
 
   useEffect(() => {
     if (!accessToken) return;
-    fetch('http://localhost:3000/api/v1/enterprises/profile/me', {
+    fetch(`${API_BASE}/enterprises/profile/me`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     })
       .then(async (res) => {
@@ -69,7 +70,7 @@ export const EnterpriseProfilePage: React.FC = () => {
     setLoading(true);
 
     try {
-      const res = await fetch('http://localhost:3000/api/v1/enterprises/profile', {
+      const res = await fetch(`${API_BASE}/enterprises/profile`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

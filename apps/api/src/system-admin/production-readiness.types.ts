@@ -1,10 +1,11 @@
 export interface SystemProbesStatusDto {
   liveness: 'ALIVE';
-  readiness: 'READY';
+  readiness: 'READY' | 'DEGRADED';
+  databaseStatus?: 'CONNECTED' | 'NOT_CONFIGURED' | 'DISCONNECTED';
   uptimeTargetPercent: 99.0;
   currentUptimeSeconds: number;
   paymentGatewayMode: 'SANDBOX' | 'PRODUCTION';
-  databaseMigrationsAligned: true;
+  databaseMigrationsAligned: boolean;
   checkedAt: string;
 }
 

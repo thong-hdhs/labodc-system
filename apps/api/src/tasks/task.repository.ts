@@ -2,8 +2,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
+import {
+  TaskOrmEntity,
+  TaskStateEventOrmEntity,
+} from '../database/entities/tasks.entities';
 import {
   AssignTaskDto,
   CreateMilestoneDto,
@@ -44,6 +51,15 @@ export class TaskRepository {
   private readonly tasks = new Map<string, TaskEntity>();
   private readonly stateEvents: TaskStateEvent[] = [];
 
+  constructor(
+    @Optional()
+    @InjectRepository(TaskOrmEntity)
+    private readonly taskRepo?: Repository<TaskOrmEntity>,
+    @Optional()
+    @InjectRepository(TaskStateEventOrmEntity)
+    private readonly eventRepo?: Repository<TaskStateEventOrmEntity>,
+  ) {}
+
   listTemplates(): TemplateMetadata[] {
     return DEMO_TEMPLATES.map((template) => ({
       ...template,
@@ -55,49 +71,80 @@ export class TaskRepository {
     return DEMO_TEMPLATES.find((template) => template.id === id) ?? null;
   }
 
-  create(
+  async create(
     projectId: string,
     teamId: string,
     createdBy: string,
     input: CreateTaskDto,
-  ): TaskEntity {
-    const now = new Date().toISOString();
-    const task: TaskEntity = {
-      id: randomUUID(),
-      projectId,
-      teamId,
-      title: input.title.trim(),
-      description: input.description?.trim() ?? '',
-      dueAt: input.dueAt ?? null,
-      status: 'PLANNED',
-      assignmentType: null,
-      assignedUserId: null,
-      templateId: input.templateId,
-      templateVersion: input.templateVersion,
-      createdBy,
-      createdAt: now,
-      updatedAt: now,
-      submissions: [],
-      milestones: [],
-    };
-    this.tasks.set(task.id, task);
-    this.appendStateEvent(
+  ): Promise<TaskEntity> {
+    if (!this.taskRepo) {
+      const now = new Date().toISOString();
+      const task: TaskEntity = {
+        id: randomUUID(),
+        projectId,
+        teamId,
+        title: input.title.trim(),
+        description: input.description?.trim() ?? '',
+        dueAt: input.dueAt ?? null,
+        status: 'PLANNED',
+        assignmentType: null,
+        assignedUserId: null,
+        templateId: input.templateId,
+        templateVersion: input.templateVersion,
+        createdBy,
+        createdAt: now,
+        updatedAt: now,
+        submissions: [],
+        milestones: [],
+      };
+      this.tasks.set(task.id, task);
+      await this.appendStateEvent(
+        'TASK',
+        task.id,
+        createdBy,
+        null,
+        'PLANNED',
+        'CREATED',
+        null,
+      );
+      return task;
+    }
+
+    const saved = await this.taskRepo.save(
+      this.taskRepo.create({
+        id: randomUUID(),
+        projectId,
+        teamId,
+        title: input.title.trim(),
+        description: input.description?.trim() ?? '',
+        dueAt: input.dueAt ?? null,
+        status: 'PLANNED',
+        assignmentType: null,
+        assignedUserId: null,
+        templateId: input.templateId,
+        templateVersion: input.templateVersion,
+        createdBy,
+        submissions: [],
+        milestones: [],
+      }),
+    );
+    await this.appendStateEvent(
       'TASK',
-      task.id,
+      saved.id,
       createdBy,
       null,
       'PLANNED',
       'CREATED',
       null,
     );
-    return task;
+    return this.toEntity(saved);
   }
 
-  addMilestone(
+  async addMilestone(
     task: TaskEntity,
     createdBy: string,
     input: CreateMilestoneDto,
-  ): TaskEntity {
+  ): Promise<TaskEntity> {
     const milestone: TaskMilestoneEntity = {
       id: randomUUID(),
       taskId: task.id,
@@ -113,13 +160,10 @@ export class TaskRepository {
       createdAt: new Date().toISOString(),
       submissions: [],
     };
-    const updated: TaskEntity = {
-      ...task,
-      updatedAt: new Date().toISOString(),
+    const updated = await this.saveTaskFields(task.id, {
       milestones: [...task.milestones, milestone],
-    };
-    this.tasks.set(task.id, updated);
-    this.appendStateEvent(
+    });
+    await this.appendStateEvent(
       'MILESTONE',
       milestone.id,
       createdBy,
@@ -131,27 +175,40 @@ export class TaskRepository {
     return updated;
   }
 
-  findById(taskId: string): TaskEntity | null {
-    return this.tasks.get(taskId) ?? null;
+  async findById(taskId: string): Promise<TaskEntity | null> {
+    if (!this.taskRepo) {
+      return this.tasks.get(taskId) ?? null;
+    }
+    const row = await this.taskRepo.findOne({ where: { id: taskId } });
+    return row ? this.toEntity(row) : null;
   }
 
-  findByTeam(teamId: string): TaskEntity[] {
-    return [...this.tasks.values()]
-      .filter((task) => task.teamId === teamId)
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  async findByTeam(teamId: string): Promise<TaskEntity[]> {
+    if (!this.taskRepo) {
+      return [...this.tasks.values()]
+        .filter((task) => task.teamId === teamId)
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    }
+    const rows = await this.taskRepo.find({
+      where: { teamId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => this.toEntity(row));
   }
 
-  assignTask(taskId: string, input: AssignTaskDto, actorUserId: string): TaskEntity {
-    const task = this.requireTask(taskId);
-    const updated: TaskEntity = {
-      ...task,
+  async assignTask(
+    taskId: string,
+    input: AssignTaskDto,
+    actorUserId: string,
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
+    const updated = await this.saveTaskFields(taskId, {
       assignmentType: input.assignmentType,
-      assignedUserId: input.assignmentType === 'INDIVIDUAL' ? input.userId! : null,
+      assignedUserId:
+        input.assignmentType === 'INDIVIDUAL' ? input.userId! : null,
       status: 'ASSIGNED',
-      updatedAt: new Date().toISOString(),
-    };
-    this.tasks.set(taskId, updated);
-    this.appendStateEvent(
+    });
+    await this.appendStateEvent(
       'TASK',
       taskId,
       actorUserId,
@@ -163,15 +220,12 @@ export class TaskRepository {
     return updated;
   }
 
-  startTask(taskId: string, actorUserId: string): TaskEntity {
-    const task = this.requireTask(taskId);
-    const updated: TaskEntity = {
-      ...task,
+  async startTask(taskId: string, actorUserId: string): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
+    const updated = await this.saveTaskFields(taskId, {
       status: 'IN_PROGRESS',
-      updatedAt: new Date().toISOString(),
-    };
-    this.tasks.set(taskId, updated);
-    this.appendStateEvent(
+    });
+    await this.appendStateEvent(
       'TASK',
       taskId,
       actorUserId,
@@ -183,12 +237,12 @@ export class TaskRepository {
     return updated;
   }
 
-  submitTask(
+  async submitTask(
     taskId: string,
     actorUserId: string,
     content: string,
-  ): TaskEntity {
-    const task = this.requireTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
     const submission = this.createSubmission(
       task.submissions.length + 1,
       content,
@@ -196,14 +250,11 @@ export class TaskRepository {
       task.templateVersion,
       actorUserId,
     );
-    const updated: TaskEntity = {
-      ...task,
+    const updated = await this.saveTaskFields(taskId, {
       status: 'SUBMITTED_FOR_REVIEW',
-      updatedAt: new Date().toISOString(),
       submissions: [...task.submissions, submission],
-    };
-    this.tasks.set(taskId, updated);
-    this.appendStateEvent(
+    });
+    await this.appendStateEvent(
       'TASK',
       taskId,
       actorUserId,
@@ -215,13 +266,13 @@ export class TaskRepository {
     return updated;
   }
 
-  reviewTask(
+  async reviewTask(
     taskId: string,
     actorUserId: string,
     decision: ReviewTaskDto['decision'],
     note: string | null,
-  ): TaskEntity {
-    const task = this.requireTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
     const toStatus =
       decision === 'APPROVE'
         ? 'COMPLETED'
@@ -234,13 +285,8 @@ export class TaskRepository {
         : decision === 'REQUEST_CHANGES'
           ? 'CHANGES_REQUESTED'
           : 'CANCELLED';
-    const updated: TaskEntity = {
-      ...task,
-      status: toStatus,
-      updatedAt: new Date().toISOString(),
-    };
-    this.tasks.set(taskId, updated);
-    this.appendStateEvent(
+    const updated = await this.saveTaskFields(taskId, { status: toStatus });
+    await this.appendStateEvent(
       'TASK',
       taskId,
       actorUserId,
@@ -252,23 +298,22 @@ export class TaskRepository {
     return updated;
   }
 
-  assignMilestone(
+  async assignMilestone(
     taskId: string,
     milestoneId: string,
     input: AssignTaskDto,
     actorUserId: string,
-  ): TaskEntity {
-    const task = this.requireTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
     const milestone = this.requireMilestone(task, milestoneId);
-    const updatedMilestone = {
+    const updated = await this.updateMilestone(task, {
       ...milestone,
       assignmentType: input.assignmentType,
       assignedUserId:
         input.assignmentType === 'INDIVIDUAL' ? input.userId! : null,
-      status: 'ASSIGNED' as const,
-    };
-    const updated = this.updateMilestone(task, updatedMilestone);
-    this.appendStateEvent(
+      status: 'ASSIGNED',
+    });
+    await this.appendStateEvent(
       'MILESTONE',
       milestoneId,
       actorUserId,
@@ -280,18 +325,18 @@ export class TaskRepository {
     return updated;
   }
 
-  startMilestone(
+  async startMilestone(
     taskId: string,
     milestoneId: string,
     actorUserId: string,
-  ): TaskEntity {
-    const task = this.requireTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
     const milestone = this.requireMilestone(task, milestoneId);
-    const updated = this.updateMilestone(task, {
+    const updated = await this.updateMilestone(task, {
       ...milestone,
       status: 'IN_PROGRESS',
     });
-    this.appendStateEvent(
+    await this.appendStateEvent(
       'MILESTONE',
       milestoneId,
       actorUserId,
@@ -303,13 +348,13 @@ export class TaskRepository {
     return updated;
   }
 
-  submitMilestone(
+  async submitMilestone(
     taskId: string,
     milestoneId: string,
     actorUserId: string,
     content: string,
-  ): TaskEntity {
-    const task = this.requireTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
     const milestone = this.requireMilestone(task, milestoneId);
     const submission = this.createSubmission(
       milestone.submissions.length + 1,
@@ -318,12 +363,12 @@ export class TaskRepository {
       milestone.templateVersion,
       actorUserId,
     );
-    const updated = this.updateMilestone(task, {
+    const updated = await this.updateMilestone(task, {
       ...milestone,
       status: 'SUBMITTED_FOR_REVIEW',
       submissions: [...milestone.submissions, submission],
     });
-    this.appendStateEvent(
+    await this.appendStateEvent(
       'MILESTONE',
       milestoneId,
       actorUserId,
@@ -335,14 +380,14 @@ export class TaskRepository {
     return updated;
   }
 
-  reviewMilestone(
+  async reviewMilestone(
     taskId: string,
     milestoneId: string,
     actorUserId: string,
     decision: ReviewTaskDto['decision'],
     note: string | null,
-  ): TaskEntity {
-    const task = this.requireTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.requireTask(taskId);
     const milestone = this.requireMilestone(task, milestoneId);
     const toStatus =
       decision === 'APPROVE'
@@ -356,11 +401,11 @@ export class TaskRepository {
         : decision === 'REQUEST_CHANGES'
           ? 'CHANGES_REQUESTED'
           : 'CANCELLED';
-    const updated = this.updateMilestone(task, {
+    const updated = await this.updateMilestone(task, {
       ...milestone,
       status: toStatus,
     });
-    this.appendStateEvent(
+    await this.appendStateEvent(
       'MILESTONE',
       milestoneId,
       actorUserId,
@@ -372,12 +417,33 @@ export class TaskRepository {
     return updated;
   }
 
-  getStateHistory(targetType: 'TASK' | 'MILESTONE', targetId: string): TaskStateEvent[] {
-    return this.stateEvents
-      .filter(
-        (event) => event.targetType === targetType && event.targetId === targetId,
-      )
-      .map((event) => ({ ...event }));
+  async getStateHistory(
+    targetType: 'TASK' | 'MILESTONE',
+    targetId: string,
+  ): Promise<TaskStateEvent[]> {
+    if (!this.eventRepo) {
+      return this.stateEvents
+        .filter(
+          (event) =>
+            event.targetType === targetType && event.targetId === targetId,
+        )
+        .map((event) => ({ ...event }));
+    }
+    const rows = await this.eventRepo.find({
+      where: { targetType, targetId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      targetType: row.targetType,
+      targetId: row.targetId,
+      actorUserId: row.actorUserId,
+      fromStatus: row.fromStatus,
+      toStatus: row.toStatus,
+      action: row.action,
+      note: row.note,
+      createdAt: row.createdAt.toISOString(),
+    }));
   }
 
   validateTemplate(id: string, version: string, kind: 'TASK' | 'MILESTONE') {
@@ -396,8 +462,31 @@ export class TaskRepository {
     this.stateEvents.length = 0;
   }
 
-  private requireTask(taskId: string): TaskEntity {
-    const task = this.findById(taskId);
+  private async saveTaskFields(
+    taskId: string,
+    patch: Partial<TaskEntity>,
+  ): Promise<TaskEntity> {
+    if (!this.taskRepo) {
+      const task = this.tasks.get(taskId);
+      if (!task) throw new NotFoundException('Không tìm thấy công việc.');
+      const updated: TaskEntity = {
+        ...task,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      this.tasks.set(taskId, updated);
+      return updated;
+    }
+
+    const row = await this.taskRepo.findOne({ where: { id: taskId } });
+    if (!row) throw new NotFoundException('Không tìm thấy công việc.');
+    Object.assign(row, patch);
+    const saved = await this.taskRepo.save(row);
+    return this.toEntity(saved);
+  }
+
+  private async requireTask(taskId: string): Promise<TaskEntity> {
+    const task = await this.findById(taskId);
     if (!task) throw new NotFoundException('Không tìm thấy công việc.');
     return task;
   }
@@ -411,19 +500,15 @@ export class TaskRepository {
     return milestone;
   }
 
-  private updateMilestone(
+  private async updateMilestone(
     task: TaskEntity,
     milestone: TaskMilestoneEntity,
-  ): TaskEntity {
-    const updated: TaskEntity = {
-      ...task,
-      updatedAt: new Date().toISOString(),
+  ): Promise<TaskEntity> {
+    return this.saveTaskFields(task.id, {
       milestones: task.milestones.map((item) =>
         item.id === milestone.id ? milestone : item,
       ),
-    };
-    this.tasks.set(task.id, updated);
-    return updated;
+    });
   }
 
   private createSubmission(
@@ -444,7 +529,7 @@ export class TaskRepository {
     };
   }
 
-  private appendStateEvent(
+  private async appendStateEvent(
     targetType: TaskStateEvent['targetType'],
     targetId: string,
     actorUserId: string,
@@ -452,17 +537,54 @@ export class TaskRepository {
     toStatus: TaskStateEvent['toStatus'],
     action: TaskStateEvent['action'],
     note: string | null,
-  ): void {
-    this.stateEvents.push({
-      id: randomUUID(),
-      targetType,
-      targetId,
-      actorUserId,
-      fromStatus,
-      toStatus,
-      action,
-      note,
-      createdAt: new Date().toISOString(),
-    });
+  ): Promise<void> {
+    if (!this.eventRepo) {
+      this.stateEvents.push({
+        id: randomUUID(),
+        targetType,
+        targetId,
+        actorUserId,
+        fromStatus,
+        toStatus,
+        action,
+        note,
+        createdAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    await this.eventRepo.save(
+      this.eventRepo.create({
+        id: randomUUID(),
+        targetType,
+        targetId,
+        actorUserId,
+        fromStatus,
+        toStatus,
+        action,
+        note,
+      }),
+    );
+  }
+
+  private toEntity(row: TaskOrmEntity): TaskEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      teamId: row.teamId,
+      title: row.title,
+      description: row.description,
+      dueAt: row.dueAt,
+      status: row.status,
+      assignmentType: row.assignmentType,
+      assignedUserId: row.assignedUserId,
+      templateId: row.templateId,
+      templateVersion: row.templateVersion,
+      createdBy: row.createdBy,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      submissions: row.submissions ?? [],
+      milestones: row.milestones ?? [],
+    };
   }
 }

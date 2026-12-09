@@ -4,9 +4,18 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
+import {
+  DisbursementPayoutOrderOrmEntity,
+  TeamMemberPayoutAllocationOrmEntity,
+} from '../database/entities/payments.entities';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
+import { TeamRepository } from '../teams/team.repository';
 import { FinanceEscrowService } from './finance-escrow.service';
 import { MilestoneEscrowStatus } from './finance-escrow.types';
 import {
@@ -31,17 +40,20 @@ export class TeamPayoutService {
   >();
   private allocationSequence = 1;
   private payoutOrderSequence = 1;
-  private receiptSequence = 1;
 
   constructor(
     private readonly proposalRepository: ProjectProposalRepository,
     private readonly financeEscrowService: FinanceEscrowService,
+    @Optional()
+    @InjectRepository(TeamMemberPayoutAllocationOrmEntity)
+    private readonly allocationRepo?: Repository<TeamMemberPayoutAllocationOrmEntity>,
+    @Optional()
+    @InjectRepository(DisbursementPayoutOrderOrmEntity)
+    private readonly payoutOrderRepo?: Repository<DisbursementPayoutOrderOrmEntity>,
+    @Optional()
+    private readonly teamRepository?: TeamRepository,
   ) {}
 
-  /**
-   * Thuật toán phân bổ Quỹ 70% của Nhóm sinh viên cho từng thành viên theo % đóng góp (số nguyên VND).
-   * Mọi phần dư phép chia nguyên (remainder) được cộng cho Nhóm trưởng (TALENT_LEADER) để bảo toàn tổng 100%.
-   */
   calculateTeam70MemberSplit(
     teamPool70AmountVnd: number,
     members: MemberContributionInputDto[],
@@ -80,7 +92,27 @@ export class TeamPayoutService {
     }
 
     let totalPercentage = 0;
+    const seenMemberIds = new Set<string>();
     for (const m of members) {
+      if (
+        !m ||
+        typeof m.memberUserId !== 'string' ||
+        !m.memberUserId.trim() ||
+        typeof m.memberName !== 'string' ||
+        !m.memberName.trim()
+      ) {
+        throw new BadRequestException(
+          'Mỗi thành viên nhận phân bổ phải có memberUserId và memberName hợp lệ.',
+        );
+      }
+      const normalizedMemberId = m.memberUserId.trim();
+      if (seenMemberIds.has(normalizedMemberId)) {
+        throw new BadRequestException(
+          `Thành viên ${normalizedMemberId} bị trùng lặp trong danh sách phân bổ thù lao.`,
+        );
+      }
+      seenMemberIds.add(normalizedMemberId);
+
       if (
         !Number.isInteger(m.contributionPercentage) ||
         m.contributionPercentage < 0 ||
@@ -138,30 +170,54 @@ export class TeamPayoutService {
     };
   }
 
-  distributeMilestoneTeam70Pool(
+  async distributeMilestoneTeam70Pool(
     user: JwtPayload,
     milestoneId: string,
     dto: DistributeTeam70PoolDto,
-  ): Team70DistributionResultDto {
+  ): Promise<Team70DistributionResultDto> {
     if (
       user.role !== UserRole.MENTOR &&
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN &&
-      user.role !== UserRole.TALENT_LEADER
+      user.role !== UserRole.TALENT_LEADER &&
+      user.role !== UserRole.TALENT
     ) {
       throw new ForbiddenException(
-        'Chỉ MENTOR, LAB_ADMIN, SYSTEM_ADMIN hoặc TALENT_LEADER mới được phép phân bổ quỹ thù lao 70% của nhóm.',
+        'Chỉ MENTOR, LAB_ADMIN, SYSTEM_ADMIN hoặc Leader của nhóm mới được phép phân bổ quỹ thù lao 70% của nhóm.',
       );
     }
 
-    const found = this.findMilestoneAcrossProjects(user, milestoneId);
+    const found = await this.findMilestoneAcrossProjects(user, milestoneId);
     const { project, milestone } = found;
+
+    if (user.role === UserRole.TALENT) {
+      const team = await this.teamRepository?.findByProject(project.id);
+      const member = team?.members.find((m) => m.userId === user.sub);
+      if (!member || member.role !== 'LEADER') {
+        throw new ForbiddenException(
+          'Chỉ thành viên giữ vai trò Leader của nhóm mới được phép phân bổ quỹ thù lao 70%.',
+        );
+      }
+    }
 
     if (milestone.status !== MilestoneEscrowStatus.DISBURSED) {
       throw new ConflictException({
         code: 'MILESTONE_NOT_DISBURSED_YET',
         message: `Chỉ có thể phân bổ quỹ 70% cho thành viên khi cột mốc đã được nghiệm thu và giải ngân 70/20/10 (trạng thái hiện tại: ${milestone.status}).`,
       });
+    }
+
+    const existingOrders = await this.findPayoutOrdersByMilestone(milestone.id);
+    if (existingOrders.length > 0) {
+      throw new ConflictException({
+        code: 'PAYOUT_ALREADY_EXECUTED',
+        message:
+          'Không thể thay đổi tỷ lệ phân bổ thù lao sau khi cột mốc đã thực thi chi trả ngân hàng.',
+      });
+    }
+
+    if (!dto || typeof dto !== 'object') {
+      throw new BadRequestException('Dữ liệu phân bổ thành viên không hợp lệ.');
     }
 
     const split702010 = this.financeEscrowService.calculateRevenueSplit(
@@ -174,9 +230,10 @@ export class TeamPayoutService {
       dto.members,
     );
 
-    const now = new Date().toISOString();
-    const allocations: TeamMemberPayoutAllocationEntity[] = splitCalc.items.map(
-      (item) => ({
+    let allocations: TeamMemberPayoutAllocationEntity[];
+    if (!this.allocationRepo) {
+      const now = new Date().toISOString();
+      allocations = splitCalc.items.map((item) => ({
         id: `tm-pay-${String(this.allocationSequence++).padStart(5, '0')}`,
         projectId: project.id,
         milestoneId: milestone.id,
@@ -189,12 +246,31 @@ export class TeamPayoutService {
         currency: 'VND',
         createdBy: user.sub,
         createdAt: now,
-      }),
-    );
+      }));
+      this.allocationsByMilestoneId.set(milestone.id, allocations);
+    } else {
+      await this.allocationRepo.delete({ milestoneId: milestone.id });
+      const saved = await this.allocationRepo.save(
+        splitCalc.items.map((item) =>
+          this.allocationRepo!.create({
+            id: randomUUID(),
+            projectId: project.id,
+            milestoneId: milestone.id,
+            memberUserId: item.memberUserId,
+            memberName: item.memberName,
+            memberRole: item.memberRole,
+            contributionPercentage: item.contributionPercentage,
+            allocatedAmount: item.allocatedAmount,
+            remainderAbsorbed: item.remainderAbsorbed,
+            currency: 'VND',
+            createdBy: user.sub,
+          }),
+        ),
+      );
+      allocations = saved.map((row) => this.toAllocationEntity(row));
+    }
 
-    this.allocationsByMilestoneId.set(milestone.id, allocations);
-
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -217,16 +293,16 @@ export class TeamPayoutService {
     };
   }
 
-  executeMilestonePayoutOrders(
+  async executeMilestonePayoutOrders(
     user: JwtPayload,
     milestoneId: string,
     dto?: ExecuteMilestonePayoutDto,
-  ): {
+  ): Promise<{
     milestoneId: string;
     projectId: string;
     totalPaidOutVnd: number;
     orders: DisbursementPayoutOrderEntity[];
-  } {
+  }> {
     if (
       user.role !== UserRole.LAB_ADMIN &&
       user.role !== UserRole.SYSTEM_ADMIN
@@ -236,15 +312,15 @@ export class TeamPayoutService {
       );
     }
 
-    const existingOrders = this.payoutOrdersByMilestoneId.get(milestoneId);
-    if (existingOrders && existingOrders.length > 0) {
+    const existingOrders = await this.findPayoutOrdersByMilestone(milestoneId);
+    if (existingOrders.length > 0) {
       throw new ConflictException({
         code: 'PAYOUT_ALREADY_EXECUTED',
         message: `Cột mốc ${milestoneId} đã được thực thi lệnh chi trả giải ngân trước đó.`,
       });
     }
 
-    const { project, milestone } = this.findMilestoneAcrossProjects(
+    const { project, milestone } = await this.findMilestoneAcrossProjects(
       user,
       milestoneId,
     );
@@ -261,59 +337,72 @@ export class TeamPayoutService {
     );
     const refPrefix =
       dto?.bankTransferRefPrefix?.trim() || `BNK-ODC-${milestone.orderCode}`;
-    const now = new Date().toISOString();
 
-    const orders: DisbursementPayoutOrderEntity[] = [
+    const rawOrders = [
       {
-        id: `payout-ord-${String(this.payoutOrderSequence++).padStart(5, '0')}`,
-        projectId: project.id,
-        milestoneId: milestone.id,
-        recipientRole: 'TEAM_LEADER',
+        recipientRole: 'TEAM_LEADER' as const,
         amount: split.teamAmount70,
-        currency: 'VND',
-        status: 'PAID_OUT',
         bankTransferRef: `${refPrefix}-TEAM70`,
         note:
           dto?.note?.trim() ||
           `Chi trả 70% thù lao Nhóm sinh viên cho cột mốc "${milestone.title}".`,
-        executedBy: user.sub,
-        executedAt: now,
       },
       {
-        id: `payout-ord-${String(this.payoutOrderSequence++).padStart(5, '0')}`,
-        projectId: project.id,
-        milestoneId: milestone.id,
-        recipientRole: 'MENTOR',
+        recipientRole: 'MENTOR' as const,
         amount: split.mentorAmount20,
-        currency: 'VND',
-        status: 'PAID_OUT',
         bankTransferRef: `${refPrefix}-MENTOR20`,
         note:
           dto?.note?.trim() ||
           `Chi trả 20% thù lao Mentor hướng dẫn cho cột mốc "${milestone.title}".`,
-        executedBy: user.sub,
-        executedAt: now,
       },
       {
-        id: `payout-ord-${String(this.payoutOrderSequence++).padStart(5, '0')}`,
-        projectId: project.id,
-        milestoneId: milestone.id,
-        recipientRole: 'LAB_FUND',
+        recipientRole: 'LAB_FUND' as const,
         amount: split.labAmount10,
-        currency: 'VND',
-        status: 'PAID_OUT',
         bankTransferRef: `${refPrefix}-LAB10`,
         note:
           dto?.note?.trim() ||
           `Kết chuyển 10% Quỹ vận hành LabOdc cho cột mốc "${milestone.title}".`,
-        executedBy: user.sub,
-        executedAt: now,
       },
     ];
 
-    this.payoutOrdersByMilestoneId.set(milestone.id, orders);
+    let orders: DisbursementPayoutOrderEntity[];
+    if (!this.payoutOrderRepo) {
+      const now = new Date().toISOString();
+      orders = rawOrders.map((item) => ({
+        id: `payout-ord-${String(this.payoutOrderSequence++).padStart(5, '0')}`,
+        projectId: project.id,
+        milestoneId: milestone.id,
+        recipientRole: item.recipientRole,
+        amount: item.amount,
+        currency: 'VND',
+        status: 'PAID_OUT',
+        bankTransferRef: item.bankTransferRef,
+        note: item.note,
+        executedBy: user.sub,
+        executedAt: now,
+      }));
+      this.payoutOrdersByMilestoneId.set(milestone.id, orders);
+    } else {
+      const saved = await this.payoutOrderRepo.save(
+        rawOrders.map((item) =>
+          this.payoutOrderRepo!.create({
+            id: randomUUID(),
+            projectId: project.id,
+            milestoneId: milestone.id,
+            recipientRole: item.recipientRole,
+            amount: item.amount,
+            currency: 'VND',
+            status: 'PAID_OUT',
+            bankTransferRef: item.bankTransferRef,
+            note: item.note,
+            executedBy: user.sub,
+          }),
+        ),
+      );
+      orders = saved.map((row) => this.toPayoutOrderEntity(row));
+    }
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -332,11 +421,11 @@ export class TeamPayoutService {
     };
   }
 
-  getEnterpriseFinancialReceipt(
+  async getEnterpriseFinancialReceipt(
     user: JwtPayload,
     milestoneId: string,
-  ): EnterpriseFinancialReceiptDto {
-    const { project, milestone } = this.findMilestoneAcrossProjects(
+  ): Promise<EnterpriseFinancialReceiptDto> {
+    const { project, milestone } = await this.findMilestoneAcrossProjects(
       user,
       milestoneId,
     );
@@ -360,10 +449,8 @@ export class TeamPayoutService {
     const split = this.financeEscrowService.calculateRevenueSplit(
       milestone.amount,
     );
-    const payoutOrders =
-      this.payoutOrdersByMilestoneId.get(milestone.id) ?? [];
-    const teamAllocations =
-      this.allocationsByMilestoneId.get(milestone.id) ?? [];
+    const payoutOrders = await this.findPayoutOrdersByMilestone(milestone.id);
+    const teamAllocations = await this.findAllocationsByMilestone(milestone.id);
 
     return {
       id: `rcpt-${milestone.id}`,
@@ -391,8 +478,11 @@ export class TeamPayoutService {
     };
   }
 
-  private findMilestoneAcrossProjects(user: JwtPayload, milestoneId: string) {
-    const allProjects = this.proposalRepository.findAll();
+  private async findMilestoneAcrossProjects(
+    user: JwtPayload,
+    milestoneId: string,
+  ) {
+    const allProjects = await this.proposalRepository.findAll();
     const sysReader: JwtPayload = {
       sub: user.sub,
       email: user.email,
@@ -401,7 +491,7 @@ export class TeamPayoutService {
     };
 
     for (const proj of allProjects) {
-      const ledger = this.financeEscrowService.getProjectFinanceLedger(
+      const ledger = await this.financeEscrowService.getProjectFinanceLedger(
         sysReader,
         proj.id,
       );
@@ -412,5 +502,68 @@ export class TeamPayoutService {
     }
 
     throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
+  }
+
+  private async findAllocationsByMilestone(
+    milestoneId: string,
+  ): Promise<TeamMemberPayoutAllocationEntity[]> {
+    if (!this.allocationRepo) {
+      return this.allocationsByMilestoneId.get(milestoneId) ?? [];
+    }
+    const rows = await this.allocationRepo.find({
+      where: { milestoneId },
+      order: { createdAt: 'ASC' },
+    });
+    return rows.map((row) => this.toAllocationEntity(row));
+  }
+
+  private async findPayoutOrdersByMilestone(
+    milestoneId: string,
+  ): Promise<DisbursementPayoutOrderEntity[]> {
+    if (!this.payoutOrderRepo) {
+      return this.payoutOrdersByMilestoneId.get(milestoneId) ?? [];
+    }
+    const rows = await this.payoutOrderRepo.find({
+      where: { milestoneId },
+      order: { executedAt: 'ASC' },
+    });
+    return rows.map((row) => this.toPayoutOrderEntity(row));
+  }
+
+  private toAllocationEntity(
+    row: TeamMemberPayoutAllocationOrmEntity,
+  ): TeamMemberPayoutAllocationEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      milestoneId: row.milestoneId,
+      memberUserId: row.memberUserId,
+      memberName: row.memberName,
+      memberRole: row.memberRole,
+      contributionPercentage: row.contributionPercentage,
+      allocatedAmount: Number(row.allocatedAmount),
+      remainderAbsorbed: Number(row.remainderAbsorbed),
+      currency: row.currency,
+      createdBy: row.createdBy,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  private toPayoutOrderEntity(
+    row: DisbursementPayoutOrderOrmEntity,
+  ): DisbursementPayoutOrderEntity {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      milestoneId: row.milestoneId,
+      recipientRole: row.recipientRole,
+      amount: Number(row.amount),
+      currency: row.currency,
+      status: row.status,
+      bankTransferRef: row.bankTransferRef,
+      note: row.note,
+      executedBy: row.executedBy,
+      executedAt: row.executedAt.toISOString(),
+    };
   }
 }

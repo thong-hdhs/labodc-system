@@ -48,7 +48,7 @@ export class LabAdminService {
   }
 
   private validateReasonPayload(dto: ReviewDecisionWithReasonDto): void {
-    if (!dto.reasonCode || !VALID_REASON_CODES.has(dto.reasonCode)) {
+    if (!dto || typeof dto !== 'object' || !dto.reasonCode || !VALID_REASON_CODES.has(dto.reasonCode)) {
       throw new BadRequestException(
         'Mã lý do (reasonCode) không hợp lệ. Phải thuộc danh mục chuẩn của LabOdc.',
       );
@@ -61,40 +61,40 @@ export class LabAdminService {
     }
   }
 
-  listReviewQueue(
+  async listReviewQueue(
     user: JwtPayload,
     status?: ProjectStatus,
-  ): ProjectProposalEntity[] {
+  ): Promise<ProjectProposalEntity[]> {
     this.ensureLabAdminRole(user);
     return this.proposalRepository.findAll(status);
   }
 
-  getProposalReviewDetail(
+  async getProposalReviewDetail(
     user: JwtPayload,
     projectId: string,
-  ): {
+  ): Promise<{
     proposal: ProjectProposalEntity;
     auditLogs: ProjectAuditLogEntity[];
-  } {
+  }> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${projectId}.`);
     }
 
     return {
       proposal,
-      auditLogs: this.proposalRepository.getAuditLogs(projectId),
+      auditLogs: await this.proposalRepository.getAuditLogs(projectId),
     };
   }
 
-  approveProposal(
+  async approveProposal(
     user: JwtPayload,
     projectId: string,
     dto?: ApproveProposalDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${projectId}.`);
     }
@@ -111,7 +111,7 @@ export class LabAdminService {
       dto?.reviewNote?.trim() ||
       'Lab Admin đã phê duyệt nội dung đề xuất dự án.';
 
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.APPROVED,
       reasonCode: null,
@@ -120,7 +120,7 @@ export class LabAdminService {
       approvedAt: now,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -133,13 +133,13 @@ export class LabAdminService {
     return updated;
   }
 
-  requestChanges(
+  async requestChanges(
     user: JwtPayload,
     projectId: string,
     dto: ReviewDecisionWithReasonDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${projectId}.`);
     }
@@ -153,14 +153,14 @@ export class LabAdminService {
 
     this.validateReasonPayload(dto);
 
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.CHANGES_REQUESTED,
       reasonCode: dto.reasonCode,
       reviewNote: dto.reasonNote.trim(),
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -174,13 +174,13 @@ export class LabAdminService {
     return updated;
   }
 
-  rejectProposal(
+  async rejectProposal(
     user: JwtPayload,
     projectId: string,
     dto: ReviewDecisionWithReasonDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy đề xuất dự án ${projectId}.`);
     }
@@ -194,14 +194,14 @@ export class LabAdminService {
 
     this.validateReasonPayload(dto);
 
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.REJECTED,
       reasonCode: dto.reasonCode,
       reviewNote: dto.reasonNote.trim(),
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -215,13 +215,13 @@ export class LabAdminService {
     return updated;
   }
 
-  publishProject(
+  async publishProject(
     user: JwtPayload,
     projectId: string,
     dto: PublishProjectDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -237,7 +237,7 @@ export class LabAdminService {
       });
     }
 
-    if (!dto.registrationCloseAt) {
+    if (!dto || typeof dto !== 'object' || !dto.registrationCloseAt) {
       throw new BadRequestException(
         'Bắt buộc thiết lập hạn đóng nhận đơn ứng tuyển (registrationCloseAt) khi công bố dự án.',
       );
@@ -261,7 +261,7 @@ export class LabAdminService {
 
     const fromStatus = proposal.status;
     const now = new Date().toISOString();
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.PUBLISHED,
       registrationOpenAt: openDate.toISOString(),
@@ -270,7 +270,7 @@ export class LabAdminService {
       reviewNote: dto.note?.trim() || proposal.reviewNote,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -285,13 +285,13 @@ export class LabAdminService {
     return updated;
   }
 
-  unpublishProject(
+  async unpublishProject(
     user: JwtPayload,
     projectId: string,
     dto?: LifecycleNoteDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -303,12 +303,12 @@ export class LabAdminService {
       });
     }
 
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.UNPUBLISHED,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -321,13 +321,13 @@ export class LabAdminService {
     return updated;
   }
 
-  closeRecruitment(
+  async closeRecruitment(
     user: JwtPayload,
     projectId: string,
     dto?: LifecycleNoteDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -339,12 +339,12 @@ export class LabAdminService {
       });
     }
 
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.RECRUITMENT_CLOSED,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -358,16 +358,13 @@ export class LabAdminService {
     return updated;
   }
 
-  /**
-   * Chuyển dự án sang trạng thái đang thực hiện (IN_PROGRESS)
-   */
-  startProjectProgress(
+  async startProjectProgress(
     user: JwtPayload,
     projectId: string,
     dto?: LifecycleNoteDto,
-  ): ProjectProposalEntity {
+  ): Promise<ProjectProposalEntity> {
     this.ensureLabAdminRole(user);
-    const proposal = this.proposalRepository.findById(projectId);
+    const proposal = await this.proposalRepository.findById(projectId);
     if (!proposal) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
@@ -383,13 +380,13 @@ export class LabAdminService {
     }
 
     const fromStatus = proposal.status;
-    const updated = this.proposalRepository.saveEntity({
+    const updated = await this.proposalRepository.saveEntity({
       ...proposal,
       status: ProjectStatus.IN_PROGRESS,
       reviewNote: dto?.note?.trim() || proposal.reviewNote,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: updated.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -403,27 +400,25 @@ export class LabAdminService {
     return updated;
   }
 
-  /**
-   * REQ-LAB-02 (Ngày D11): Hàng đợi xét duyệt yêu cầu Đổi phạm vi / Hủy dự án
-   */
-  listChangeRequestsQueue(
+  async listChangeRequestsQueue(
     user: JwtPayload,
     status?: ChangeRequestStatus,
-  ): ProjectChangeRequestEntity[] {
+  ): Promise<ProjectChangeRequestEntity[]> {
     this.ensureLabAdminRole(user);
     return this.proposalRepository.findAllChangeRequests(status);
   }
 
-  approveChangeRequest(
+  async approveChangeRequest(
     user: JwtPayload,
     requestId: string,
     dto?: ApproveChangeRequestDto,
-  ): {
+  ): Promise<{
     changeRequest: ProjectChangeRequestEntity;
     project: ProjectProposalEntity;
-  } {
+  }> {
     this.ensureLabAdminRole(user);
-    const reqEntity = this.proposalRepository.findChangeRequestById(requestId);
+    const reqEntity =
+      await this.proposalRepository.findChangeRequestById(requestId);
     if (!reqEntity) {
       throw new NotFoundException(
         `Không tìm thấy yêu cầu thay đổi/hủy ${requestId}.`,
@@ -437,7 +432,7 @@ export class LabAdminService {
       });
     }
 
-    const project = this.proposalRepository.findById(reqEntity.projectId);
+    const project = await this.proposalRepository.findById(reqEntity.projectId);
     if (!project) {
       throw new NotFoundException(
         `Không tìm thấy dự án ${reqEntity.projectId}.`,
@@ -459,13 +454,13 @@ export class LabAdminService {
           ? 'Quyết toán theo tỷ lệ khối lượng công việc đã nghiệm thu và khóa các đợt phân bổ quỹ mới (DEC-A04).'
           : 'Hủy trước khi triển khai: Hoàn trả 100% khoản đóng góp nếu doanh nghiệp đã tạm nộp.');
 
-      updatedProject = this.proposalRepository.saveEntity({
+      updatedProject = await this.proposalRepository.saveEntity({
         ...project,
         status: ProjectStatus.CANCELLED,
         reviewNote: `${reviewNote} | Quyết toán: ${settlementNote}`,
       });
 
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,
@@ -475,7 +470,7 @@ export class LabAdminService {
         reasonNote: `[${reqEntity.code}] ${reviewNote} (${settlementNote})`,
       });
 
-      const updatedReq = this.proposalRepository.saveChangeRequest({
+      const updatedReq = await this.proposalRepository.saveChangeRequest({
         ...reqEntity,
         status: ChangeRequestStatus.APPROVED,
         financialSettlementNote: settlementNote,
@@ -487,8 +482,7 @@ export class LabAdminService {
       return { changeRequest: updatedReq, project: updatedProject };
     }
 
-    // Xử lý phê duyệt Đổi phạm vi (SCOPE_CHANGE)
-    updatedProject = this.proposalRepository.saveEntity({
+    updatedProject = await this.proposalRepository.saveEntity({
       ...project,
       deliverables:
         reqEntity.proposedDeliverables ?? project.deliverables,
@@ -501,7 +495,7 @@ export class LabAdminService {
       reviewNote,
     });
 
-    this.proposalRepository.appendAuditLog({
+    await this.proposalRepository.appendAuditLog({
       projectId: project.id,
       actorUserId: user.sub,
       actorRole: user.role,
@@ -511,7 +505,7 @@ export class LabAdminService {
       reasonNote: `[${reqEntity.code}] Đã áp dụng thay đổi phạm vi dự án: ${reviewNote}`,
     });
 
-    const updatedReq = this.proposalRepository.saveChangeRequest({
+    const updatedReq = await this.proposalRepository.saveChangeRequest({
       ...reqEntity,
       status: ChangeRequestStatus.APPROVED,
       financialSettlementNote: dto?.financialSettlementNote?.trim() || null,
@@ -523,13 +517,14 @@ export class LabAdminService {
     return { changeRequest: updatedReq, project: updatedProject };
   }
 
-  rejectChangeRequest(
+  async rejectChangeRequest(
     user: JwtPayload,
     requestId: string,
     dto: RejectChangeRequestDto,
-  ): ProjectChangeRequestEntity {
+  ): Promise<ProjectChangeRequestEntity> {
     this.ensureLabAdminRole(user);
-    const reqEntity = this.proposalRepository.findChangeRequestById(requestId);
+    const reqEntity =
+      await this.proposalRepository.findChangeRequestById(requestId);
     if (!reqEntity) {
       throw new NotFoundException(
         `Không tìm thấy yêu cầu thay đổi/hủy ${requestId}.`,
@@ -549,10 +544,10 @@ export class LabAdminService {
       );
     }
 
-    const project = this.proposalRepository.findById(reqEntity.projectId);
+    const project = await this.proposalRepository.findById(reqEntity.projectId);
     const now = new Date().toISOString();
 
-    const updatedReq = this.proposalRepository.saveChangeRequest({
+    const updatedReq = await this.proposalRepository.saveChangeRequest({
       ...reqEntity,
       status: ChangeRequestStatus.REJECTED,
       reviewedBy: user.sub,
@@ -561,7 +556,7 @@ export class LabAdminService {
     });
 
     if (project) {
-      this.proposalRepository.appendAuditLog({
+      await this.proposalRepository.appendAuditLog({
         projectId: project.id,
         actorUserId: user.sub,
         actorRole: user.role,

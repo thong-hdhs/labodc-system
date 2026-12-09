@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface MobilePhase2EndpointContract {
   contractCode: string;
@@ -46,8 +47,8 @@ export function MobilePhase2SyncD25Panel() {
     try {
       setError(null);
       const [contractsRes, checkpointsRes] = await Promise.all([
-        fetch('/api/v1/system-admin/mobile-phase2/contracts', { headers }),
-        fetch('/api/v1/system-admin/mobile-phase2/sync-checkpoints', {
+        fetch(`${API_BASE}/system-admin/mobile-phase2/contracts`, { headers }),
+        fetch(`${API_BASE}/system-admin/mobile-phase2/sync-checkpoints`, {
           headers,
         }),
       ]);
@@ -76,7 +77,7 @@ export function MobilePhase2SyncD25Panel() {
     try {
       setError(null);
       const res = await fetch(
-        '/api/v1/system-admin/mobile-phase2/sync-checkpoints',
+        `${API_BASE}/system-admin/mobile-phase2/sync-checkpoints`,
         {
           method: 'POST',
           headers,

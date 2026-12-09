@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { UserRole, UserStatus } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface Sprint2ReadinessReport {
   checkpointCode: string;
@@ -64,7 +65,7 @@ export const SystemGovernancePanel: React.FC = () => {
   const loadGovernanceReport = async () => {
     if (!accessToken) return;
     const res = await fetch(
-      'http://localhost:3000/api/v1/system-admin/governance/sprint2-readiness',
+      `${API_BASE}/system-admin/governance/sprint2-readiness`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -87,7 +88,7 @@ export const SystemGovernancePanel: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      'http://localhost:3000/api/v1/system-admin/governance/config',
+      `${API_BASE}/system-admin/governance/config`,
       {
         method: 'PATCH',
         headers: {
@@ -120,7 +121,7 @@ export const SystemGovernancePanel: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/system-admin/governance/users/${targetUserId}/status`,
+      `${API_BASE}/system-admin/governance/users/${targetUserId}/status`,
       {
         method: 'POST',
         headers: {

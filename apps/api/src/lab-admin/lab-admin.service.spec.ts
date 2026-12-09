@@ -49,7 +49,7 @@ describe('LabAdminService Unit Tests (D8 - REQ-LAB-01)', () => {
     budgetAmount: 45000000,
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     enterpriseRepository = new EnterpriseProfileRepository();
     proposalRepository = new ProjectProposalRepository();
     projectsService = new ProjectsService(
@@ -58,7 +58,7 @@ describe('LabAdminService Unit Tests (D8 - REQ-LAB-01)', () => {
     );
     labAdminService = new LabAdminService(proposalRepository);
 
-    const entProfile = enterpriseRepository.create(enterpriseA.sub, {
+    const entProfile = await enterpriseRepository.create(enterpriseA.sub, {
       companyName: 'Công ty Cổ phần Kho vận UTH',
       taxCode: '0312223334',
       industry: 'Logistics',
@@ -68,7 +68,7 @@ describe('LabAdminService Unit Tests (D8 - REQ-LAB-01)', () => {
       contactPhone: '0901234567',
     });
 
-    enterpriseRepository.updateVerification(
+    await enterpriseRepository.updateVerification(
       entProfile.id,
       EnterpriseVerificationStatus.VERIFIED,
       labAdmin.sub,
@@ -76,25 +76,29 @@ describe('LabAdminService Unit Tests (D8 - REQ-LAB-01)', () => {
     );
   });
 
-  it('Bắt buộc nhập reasonCode hợp lệ và reasonNote >= 15 ký tự khi Request Info hoặc Reject', () => {
-    const draft = projectsService.createDraftProposal(
+  it('Bắt buộc nhập reasonCode hợp lệ và reasonNote >= 15 ký tự khi Request Info hoặc Reject', async () => {
+    const draft = await projectsService.createDraftProposal(
       enterpriseA,
       validProposalDto,
     );
-    projectsService.submitProposal(enterpriseA, draft.id);
+    await projectsService.submitProposal(enterpriseA, draft.id);
 
-    expect(() =>
+    await expect(
       labAdminService.requestChanges(labAdmin, draft.id, {
         reasonCode: ProposalRejectionReasonCode.MISSING_SCOPE,
         reasonNote: 'Quá ngắn',
       }),
-    ).toThrow(BadRequestException);
+    ).rejects.toThrow(BadRequestException);
 
-    const changesReq = labAdminService.requestChanges(labAdmin, draft.id, {
-      reasonCode: ProposalRejectionReasonCode.MISSING_SCOPE,
-      reasonNote:
-        'Vui lòng bổ sung chi tiết danh mục Deliverables của từng giai đoạn.',
-    });
+    const changesReq = await labAdminService.requestChanges(
+      labAdmin,
+      draft.id,
+      {
+        reasonCode: ProposalRejectionReasonCode.MISSING_SCOPE,
+        reasonNote:
+          'Vui lòng bổ sung chi tiết danh mục Deliverables của từng giai đoạn.',
+      },
+    );
 
     expect(changesReq.status).toBe(ProjectStatus.CHANGES_REQUESTED);
     expect(changesReq.reasonCode).toBe(
@@ -102,52 +106,54 @@ describe('LabAdminService Unit Tests (D8 - REQ-LAB-01)', () => {
     );
   });
 
-  it('Thực hiện trọn vẹn vòng đời SUBMITTED -> APPROVED -> PUBLISHED -> RECRUITMENT_CLOSED kèm Audit Trail', () => {
-    const draft = projectsService.createDraftProposal(
+  it('Thực hiện trọn vẹn vòng đời SUBMITTED -> APPROVED -> PUBLISHED -> RECRUITMENT_CLOSED kèm Audit Trail', async () => {
+    const draft = await projectsService.createDraftProposal(
       enterpriseA,
       validProposalDto,
     );
-    projectsService.submitProposal(enterpriseA, draft.id);
+    await projectsService.submitProposal(enterpriseA, draft.id);
 
-    // Chặn công bố khi chưa APPROVED
     const futureClose = new Date(Date.now() + 7 * 86400000).toISOString();
-    expect(() =>
+    await expect(
       labAdminService.publishProject(labAdmin, draft.id, {
         registrationCloseAt: futureClose,
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
 
-    const approved = labAdminService.approveProposal(labAdmin, draft.id, {
+    const approved = await labAdminService.approveProposal(labAdmin, draft.id, {
       reviewNote: 'Đề xuất phù hợp năng lực sinh viên UTH.',
     });
     expect(approved.status).toBe(ProjectStatus.APPROVED);
 
-    const published = labAdminService.publishProject(labAdmin, draft.id, {
+    const published = await labAdminService.publishProject(labAdmin, draft.id, {
       registrationCloseAt: futureClose,
       note: 'Mở nhận đơn ứng tuyển đợt 1.',
     });
     expect(published.status).toBe(ProjectStatus.PUBLISHED);
-    expect(projectsService.listPublicPublishedProjects().length).toBe(1);
+    expect((await projectsService.listPublicPublishedProjects()).length).toBe(1);
 
-    const closed = labAdminService.closeRecruitment(labAdmin, draft.id, {
+    const closed = await labAdminService.closeRecruitment(labAdmin, draft.id, {
       note: 'Đã nhận đủ hồ sơ ứng tuyển.',
     });
     expect(closed.status).toBe(ProjectStatus.RECRUITMENT_CLOSED);
-    expect(projectsService.listPublicPublishedProjects().length).toBe(0);
+    expect((await projectsService.listPublicPublishedProjects()).length).toBe(0);
 
-    const detail = labAdminService.getProposalReviewDetail(labAdmin, draft.id);
+    const detail = await labAdminService.getProposalReviewDetail(
+      labAdmin,
+      draft.id,
+    );
     expect(detail.auditLogs.length).toBe(5);
   });
 
-  it('Chặn người dùng không phải LAB_ADMIN / SYSTEM_ADMIN duyệt đề xuất (403 Forbidden)', () => {
-    const draft = projectsService.createDraftProposal(
+  it('Chặn người dùng không phải LAB_ADMIN / SYSTEM_ADMIN duyệt đề xuất (403 Forbidden)', async () => {
+    const draft = await projectsService.createDraftProposal(
       enterpriseA,
       validProposalDto,
     );
-    projectsService.submitProposal(enterpriseA, draft.id);
+    await projectsService.submitProposal(enterpriseA, draft.id);
 
-    expect(() =>
+    await expect(
       labAdminService.approveProposal(enterpriseA, draft.id),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
   });
 });

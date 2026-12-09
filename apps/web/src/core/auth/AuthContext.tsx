@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
 import { AuthUserDto, AuthTokensResponse } from '@labodc/shared-types';
+import { API_BASE } from '../config/api';
 
 interface AuthContextValue {
   user: AuthUserDto | null;
@@ -16,7 +17,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [accessToken, setAccessToken] = useState<string | null>(null);
 
   const login = async (email: string, password: string): Promise<AuthUserDto> => {
-    const response = await fetch('http://localhost:3000/api/v1/auth/login', {
+    const response = await fetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),

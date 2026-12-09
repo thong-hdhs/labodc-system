@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 import './talent-pages.css';
 
 interface TalentApplication {
@@ -33,7 +34,7 @@ export const TalentApplicationsPage: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch('http://localhost:3000/api/v1/talent/me/applications', {
+      const response = await fetch(`${API_BASE}/talent/me/applications`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!response.ok) throw new Error(await readError(response));
@@ -55,7 +56,7 @@ export const TalentApplicationsPage: React.FC = () => {
     setNotice('');
     try {
       const response = await fetch(
-        `http://localhost:3000/api/v1/applications/${encodeURIComponent(applicationId)}/withdraw`,
+        `${API_BASE}/applications/${encodeURIComponent(applicationId)}/withdraw`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${accessToken}` },

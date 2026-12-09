@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 import './system-admin-dashboard.css';
 
 interface GateSummaryResponse {
@@ -62,10 +63,10 @@ export const SystemAdminDashboardPage: React.FC = () => {
 
     try {
       const [sumRes, logRes] = await Promise.all([
-        fetch('http://localhost:3000/api/v1/system-admin/mvp-gate-summary', {
+        fetch(`${API_BASE}/system-admin/mvp-gate-summary`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
-        fetch('http://localhost:3000/api/v1/system-admin/audit-logs', {
+        fetch(`${API_BASE}/system-admin/audit-logs`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
       ]);

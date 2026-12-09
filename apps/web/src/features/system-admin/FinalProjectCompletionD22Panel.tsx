@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface PhaseItem {
   phaseCode: string;
@@ -36,10 +37,10 @@ export const FinalProjectCompletionD22Panel: React.FC = () => {
     if (!accessToken) return;
     try {
       const [sumRes, certRes] = await Promise.all([
-        fetch('/api/v1/system-admin/final-archival/master-summary', {
+        fetch(`${API_BASE}/system-admin/final-archival/master-summary`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
-        fetch('/api/v1/system-admin/final-archival/certificates', {
+        fetch(`${API_BASE}/system-admin/final-archival/certificates`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
       ]);
@@ -68,7 +69,7 @@ export const FinalProjectCompletionD22Panel: React.FC = () => {
     setMessage(null);
     try {
       const res = await fetch(
-        '/api/v1/system-admin/final-archival/certificates',
+        `${API_BASE}/system-admin/final-archival/certificates`,
         {
           method: 'POST',
           headers: {

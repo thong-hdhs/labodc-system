@@ -51,8 +51,8 @@ describe('AcademicDefenseService Unit Tests (D24 - Permanent Ledger Seal & Acade
     );
   });
 
-  it('Niêm phong vĩnh viễn Sổ cái 70/20/10 và cho phép SYSTEM_ADMIN ký Quyết định Nghiệm thu Hội đồng Gate D24', () => {
-    const seal = defenseService.sealFinancialLedgerPermanently(labAdmin, {
+  it('Niêm phong vĩnh viễn Sổ cái 70/20/10 và cho phép SYSTEM_ADMIN ký Quyết định Nghiệm thu Hội đồng Gate D24', async () => {
+    const seal = await defenseService.sealFinancialLedgerPermanently(labAdmin, {
       releaseTag: 'v1.0.0-final-defense-d24',
       sealNote: 'Niêm phong sổ cái 70/20/10 phục vụ bảo vệ đồ án D24.',
     });
@@ -86,8 +86,8 @@ describe('AcademicDefenseService Unit Tests (D24 - Permanent Ledger Seal & Acade
     expect(verdict.averageScore).toBe(97);
   });
 
-  it('Chặn ký Quyết định Nghiệm thu Hội đồng Gate D24 nếu có mẫu đo SLA vi phạm ngưỡng (409 Conflict)', () => {
-    const seal = defenseService.sealFinancialLedgerPermanently(sysAdmin, {
+  it('Chặn ký Quyết định Nghiệm thu Hội đồng Gate D24 nếu có mẫu đo SLA vi phạm ngưỡng (409 Conflict)', async () => {
+    const seal = await defenseService.sealFinancialLedgerPermanently(sysAdmin, {
       releaseTag: 'v1.0.0-final-defense-d24',
       sealNote: 'Niêm phong sổ cái trước khi kiểm tra SLA.',
     });

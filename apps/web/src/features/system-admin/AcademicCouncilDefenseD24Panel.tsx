@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface LedgerSealItem {
   id: string;
@@ -30,7 +31,7 @@ export const AcademicCouncilDefenseD24Panel: React.FC = () => {
   const loadDossierData = async () => {
     if (!accessToken) return;
     try {
-      const res = await fetch('/api/v1/system-admin/academic-defense/dossier', {
+      const res = await fetch(`${API_BASE}/system-admin/academic-defense/dossier`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (res.ok) {
@@ -54,7 +55,7 @@ export const AcademicCouncilDefenseD24Panel: React.FC = () => {
     setMessage(null);
     try {
       const res = await fetch(
-        '/api/v1/system-admin/academic-defense/ledger-seals',
+        `${API_BASE}/system-admin/academic-defense/ledger-seals`,
         {
           method: 'POST',
           headers: {
@@ -81,7 +82,7 @@ export const AcademicCouncilDefenseD24Panel: React.FC = () => {
     setMessage(null);
     try {
       const res = await fetch(
-        '/api/v1/system-admin/academic-defense/gate-d24-verdict',
+        `${API_BASE}/system-admin/academic-defense/gate-d24-verdict`,
         {
           method: 'POST',
           headers: {

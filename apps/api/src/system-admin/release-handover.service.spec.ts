@@ -45,13 +45,13 @@ describe('ReleaseHandoverService Unit Tests (D20 - RTM Matrix & Final Handover G
     expect(rtm.totalRequirements).toBeGreaterThanOrEqual(13);
   });
 
-  it('Chặn LAB_ADMIN đóng gói bàn giao (403) và chặn đóng gói khi có vi phạm SLA P95 (409 Conflict)', () => {
-    expect(() =>
+  it('Chặn LAB_ADMIN đóng gói bàn giao (403) và chặn đóng gói khi có vi phạm SLA P95 (409 Conflict)', async () => {
+    await expect(
       handoverService.createReleaseHandoverPackage(labAdmin, {
         releaseTag: 'v1.0.0-rc',
         handoverNote: 'Lab Admin thử đóng gói bàn giao phát hành.',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
     // Ghi nhận 1 mẫu SLA vượt ngưỡng 500ms -> Chặn đóng gói bàn giao
     readinessService.recordSlaBenchmark(sysAdmin, {
@@ -60,11 +60,11 @@ describe('ReleaseHandoverService Unit Tests (D20 - RTM Matrix & Final Handover G
       observedP95Ms: 800,
     });
 
-    expect(() =>
+    await expect(
       handoverService.createReleaseHandoverPackage(sysAdmin, {
         releaseTag: 'v1.0.0-rc',
         handoverNote: 'Thử đóng gói bàn giao khi SLA < 100%.',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 });

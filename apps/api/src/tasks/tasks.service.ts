@@ -7,6 +7,7 @@ import {
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { TeamEntity } from '../teams/team.types';
 import { TeamsService } from '../teams/teams.service';
+import { TaskRepository } from './task.repository';
 import {
   AssignTaskDto,
   CreateMilestoneDto,
@@ -17,7 +18,6 @@ import {
   TaskEntity,
   TaskStatus,
 } from './task.types';
-import { TaskRepository } from './task.repository';
 
 @Injectable()
 export class TasksService {
@@ -26,18 +26,26 @@ export class TasksService {
     private readonly teamsService: TeamsService,
   ) {}
 
-  listTemplates(user: JwtPayload, projectId: string) {
-    this.teamsService.assertMentorProject(user, projectId);
+  async listTemplates(user: JwtPayload, projectId: string) {
+    await this.teamsService.assertMentorProject(user, projectId);
     return this.taskRepository.listTemplates();
   }
 
-  listMentorTasks(user: JwtPayload, projectId: string) {
-    const team = this.teamsService.findMentorTeamForProject(user, projectId);
-    return team ? this.taskRepository.findByTeam(team.id).map((task) => this.presentTask(task)) : [];
+  async listMentorTasks(user: JwtPayload, projectId: string) {
+    const team = await this.teamsService.findMentorTeamForProject(
+      user,
+      projectId,
+    );
+    if (!team) return [];
+    const tasks = await this.taskRepository.findByTeam(team.id);
+    return Promise.all(tasks.map((task) => this.presentTask(task)));
   }
 
-  createTask(user: JwtPayload, projectId: string, input: CreateTaskDto) {
-    const team = this.teamsService.getMentorTeamForProject(user, projectId);
+  async createTask(user: JwtPayload, projectId: string, input: CreateTaskDto) {
+    const team = await this.teamsService.getMentorTeamForProject(
+      user,
+      projectId,
+    );
     this.assertActiveTeam(team);
     if (!input || typeof input !== 'object') {
       throw new ConflictException({
@@ -56,10 +64,14 @@ export class TasksService {
     return this.taskRepository.create(projectId, team.id, user.sub, input);
   }
 
-  addMilestone(user: JwtPayload, taskId: string, input: CreateMilestoneDto) {
-    const task = this.taskRepository.findById(taskId);
+  async addMilestone(
+    user: JwtPayload,
+    taskId: string,
+    input: CreateMilestoneDto,
+  ) {
+    const task = await this.taskRepository.findById(taskId);
     if (!task) throw new NotFoundException('Không tìm thấy công việc.');
-    const team = this.teamsService.getMentorTeam(user, task.teamId);
+    const team = await this.teamsService.getMentorTeam(user, task.teamId);
     this.assertActiveTeam(team);
     if (!input || typeof input !== 'object') {
       throw new ConflictException({
@@ -78,24 +90,25 @@ export class TasksService {
     return this.taskRepository.addMilestone(task, user.sub, input);
   }
 
-  getMyTasks(user: JwtPayload) {
-    const team = this.teamsService.getMyTeamEntity(user.sub);
-    return this.taskRepository.findByTeam(team.id).map((task) => this.presentTask(task));
+  async getMyTasks(user: JwtPayload) {
+    const team = await this.teamsService.getMyTeamEntity(user.sub);
+    const tasks = await this.taskRepository.findByTeam(team.id);
+    return Promise.all(tasks.map((task) => this.presentTask(task)));
   }
 
-  assertCanAccessTaskFiles(
+  async assertCanAccessTaskFiles(
     user: JwtPayload,
     taskId: string,
     action: 'READ' | 'UPLOAD',
-  ): TaskEntity {
-    const task = this.getTask(taskId);
+  ): Promise<TaskEntity> {
+    const task = await this.getTask(taskId);
     if (user.role === UserRole.LAB_ADMIN) return task;
     if (user.role === UserRole.MENTOR) {
-      this.teamsService.assertMentorProject(user, task.projectId);
+      await this.teamsService.assertMentorProject(user, task.projectId);
       return task;
     }
 
-    const team = this.teamsService.getMyTeamEntity(user.sub);
+    const team = await this.teamsService.getMyTeamEntity(user.sub);
     if (team.id !== task.teamId) {
       throw new ForbiddenException('Bạn không có quyền truy cập tệp của Team khác.');
     }
@@ -113,37 +126,44 @@ export class TasksService {
     return task;
   }
 
-  assignTask(
+  async assignTask(
     user: JwtPayload,
     taskId: string,
     input: AssignTaskDto,
     requireLeader: boolean,
   ) {
-    const task = this.getTask(taskId);
-    const team = this.getTaskTeamForActor(user, task);
-    if (requireLeader) this.assertTeamLeader(user, team.id);
-    else this.teamsService.getMentorTeam(user, team.id);
-    this.assertStatus(task.status, ['PLANNED'], 'Chỉ có thể giao công việc ở trạng thái PLANNED.');
+    const task = await this.getTask(taskId);
+    const team = await this.getTaskTeamForActor(user, task);
+    if (requireLeader) await this.assertTeamLeader(user, team.id);
+    else await this.teamsService.getMentorTeam(user, team.id);
+    this.assertStatus(
+      task.status,
+      ['PLANNED'],
+      'Chỉ có thể giao công việc ở trạng thái PLANNED.',
+    );
     this.validateAssignmentInput(input);
     if (input.assignmentType === 'INDIVIDUAL') {
-      this.assertTeamMember(team.id, input.userId!);
+      await this.assertTeamMember(team.id, input.userId!);
     }
-    return this.presentTask(
-      this.taskRepository.assignTask(taskId, input, user.sub),
+    const updated = await this.taskRepository.assignTask(
+      taskId,
+      input,
+      user.sub,
     );
+    return this.presentTask(updated);
   }
 
-  assignMilestone(
+  async assignMilestone(
     user: JwtPayload,
     taskId: string,
     milestoneId: string,
     input: AssignTaskDto,
     requireLeader: boolean,
   ) {
-    const task = this.getTask(taskId);
-    const team = this.getTaskTeamForActor(user, task);
-    if (requireLeader) this.assertTeamLeader(user, team.id);
-    else this.teamsService.getMentorTeam(user, team.id);
+    const task = await this.getTask(taskId);
+    const team = await this.getTaskTeamForActor(user, task);
+    if (requireLeader) await this.assertTeamLeader(user, team.id);
+    else await this.teamsService.getMentorTeam(user, team.id);
     const milestone = this.getMilestone(task, milestoneId);
     this.assertStatus(
       milestone.status,
@@ -152,21 +172,20 @@ export class TasksService {
     );
     this.validateAssignmentInput(input);
     if (input.assignmentType === 'INDIVIDUAL') {
-      this.assertTeamMember(team.id, input.userId!);
+      await this.assertTeamMember(team.id, input.userId!);
     }
-    return this.presentTask(
-      this.taskRepository.assignMilestone(
-        taskId,
-        milestoneId,
-        input,
-        user.sub,
-      ),
+    const updated = await this.taskRepository.assignMilestone(
+      taskId,
+      milestoneId,
+      input,
+      user.sub,
     );
+    return this.presentTask(updated);
   }
 
-  startTask(user: JwtPayload, taskId: string) {
-    const task = this.getTask(taskId);
-    this.assertAssignedMember(
+  async startTask(user: JwtPayload, taskId: string) {
+    const task = await this.getTask(taskId);
+    await this.assertAssignedMember(
       user,
       task.teamId,
       task.assignmentType,
@@ -177,27 +196,35 @@ export class TasksService {
       ['ASSIGNED', 'CHANGES_REQUESTED'],
       'Chỉ công việc đã giao hoặc yêu cầu chỉnh sửa mới có thể bắt đầu.',
     );
-    return this.presentTask(this.taskRepository.startTask(taskId, user.sub));
+    const updated = await this.taskRepository.startTask(taskId, user.sub);
+    return this.presentTask(updated);
   }
 
-  submitTask(user: JwtPayload, taskId: string, input: SubmitTaskDto) {
-    const task = this.getTask(taskId);
-    this.assertAssignedMember(
+  async submitTask(user: JwtPayload, taskId: string, input: SubmitTaskDto) {
+    const task = await this.getTask(taskId);
+    await this.assertAssignedMember(
       user,
       task.teamId,
       task.assignmentType,
       task.assignedUserId,
     );
-    this.assertStatus(task.status, ['IN_PROGRESS'], 'Công việc phải ở IN_PROGRESS mới được nộp.');
-    this.validateSubmission(input, task.templateVersion);
-    return this.presentTask(
-      this.taskRepository.submitTask(taskId, user.sub, input.content.trim()),
+    this.assertStatus(
+      task.status,
+      ['IN_PROGRESS'],
+      'Công việc phải ở IN_PROGRESS mới được nộp.',
     );
+    this.validateSubmission(input, task.templateVersion);
+    const updated = await this.taskRepository.submitTask(
+      taskId,
+      user.sub,
+      input.content.trim(),
+    );
+    return this.presentTask(updated);
   }
 
-  reviewTask(user: JwtPayload, taskId: string, input: ReviewTaskDto) {
-    const task = this.getTask(taskId);
-    this.teamsService.getMentorTeam(user, task.teamId);
+  async reviewTask(user: JwtPayload, taskId: string, input: ReviewTaskDto) {
+    const task = await this.getTask(taskId);
+    await this.teamsService.getMentorTeam(user, task.teamId);
     this.validateReviewInput(input);
     if (input.decision === 'CANCEL') {
       this.assertStatus(
@@ -212,20 +239,19 @@ export class TasksService {
         'Chỉ có thể duyệt đầu ra đang chờ Mentor xem xét.',
       );
     }
-    return this.presentTask(
-      this.taskRepository.reviewTask(
-        taskId,
-        user.sub,
-        input.decision,
-        input.note?.trim() || null,
-      ),
+    const updated = await this.taskRepository.reviewTask(
+      taskId,
+      user.sub,
+      input.decision,
+      input.note?.trim() || null,
     );
+    return this.presentTask(updated);
   }
 
-  startMilestone(user: JwtPayload, taskId: string, milestoneId: string) {
-    const task = this.getTask(taskId);
+  async startMilestone(user: JwtPayload, taskId: string, milestoneId: string) {
+    const task = await this.getTask(taskId);
     const milestone = this.getMilestone(task, milestoneId);
-    this.assertAssignedMember(
+    await this.assertAssignedMember(
       user,
       task.teamId,
       milestone.assignmentType,
@@ -236,20 +262,23 @@ export class TasksService {
       ['ASSIGNED', 'CHANGES_REQUESTED'],
       'Chỉ cột mốc đã giao hoặc yêu cầu chỉnh sửa mới có thể bắt đầu.',
     );
-    return this.presentTask(
-      this.taskRepository.startMilestone(taskId, milestoneId, user.sub),
+    const updated = await this.taskRepository.startMilestone(
+      taskId,
+      milestoneId,
+      user.sub,
     );
+    return this.presentTask(updated);
   }
 
-  submitMilestone(
+  async submitMilestone(
     user: JwtPayload,
     taskId: string,
     milestoneId: string,
     input: SubmitMilestoneDto,
   ) {
-    const task = this.getTask(taskId);
+    const task = await this.getTask(taskId);
     const milestone = this.getMilestone(task, milestoneId);
-    this.assertAssignedMember(
+    await this.assertAssignedMember(
       user,
       task.teamId,
       milestone.assignmentType,
@@ -261,24 +290,23 @@ export class TasksService {
       'Cột mốc phải ở IN_PROGRESS mới được nộp.',
     );
     this.validateSubmission(input, milestone.templateVersion);
-    return this.presentTask(
-      this.taskRepository.submitMilestone(
-        taskId,
-        milestoneId,
-        user.sub,
-        input.content.trim(),
-      ),
+    const updated = await this.taskRepository.submitMilestone(
+      taskId,
+      milestoneId,
+      user.sub,
+      input.content.trim(),
     );
+    return this.presentTask(updated);
   }
 
-  reviewMilestone(
+  async reviewMilestone(
     user: JwtPayload,
     taskId: string,
     milestoneId: string,
     input: ReviewTaskDto,
   ) {
-    const task = this.getTask(taskId);
-    this.teamsService.getMentorTeam(user, task.teamId);
+    const task = await this.getTask(taskId);
+    await this.teamsService.getMentorTeam(user, task.teamId);
     const milestone = this.getMilestone(task, milestoneId);
     this.validateReviewInput(input);
     if (input.decision === 'CANCEL') {
@@ -294,15 +322,14 @@ export class TasksService {
         'Chỉ có thể duyệt đầu ra đang chờ Mentor xem xét.',
       );
     }
-    return this.presentTask(
-      this.taskRepository.reviewMilestone(
-        taskId,
-        milestoneId,
-        user.sub,
-        input.decision,
-        input.note?.trim() || null,
-      ),
+    const updated = await this.taskRepository.reviewMilestone(
+      taskId,
+      milestoneId,
+      user.sub,
+      input.decision,
+      input.note?.trim() || null,
     );
+    return this.presentTask(updated);
   }
 
   private assertActiveTeam(team: TeamEntity): void {
@@ -349,8 +376,8 @@ export class TasksService {
     }
   }
 
-  private getTask(taskId: string): TaskEntity {
-    const task = this.taskRepository.findById(taskId);
+  private async getTask(taskId: string): Promise<TaskEntity> {
+    const task = await this.taskRepository.findById(taskId);
     if (!task) throw new NotFoundException('Không tìm thấy công việc.');
     return task;
   }
@@ -361,30 +388,39 @@ export class TasksService {
     return milestone;
   }
 
-  private getTaskTeamForActor(user: JwtPayload, task: TaskEntity): TeamEntity {
+  private async getTaskTeamForActor(
+    user: JwtPayload,
+    task: TaskEntity,
+  ): Promise<TeamEntity> {
     if (user.role === 'MENTOR') {
       return this.teamsService.getMentorTeam(user, task.teamId);
     }
-    const team = this.teamsService.getMyTeamEntity(user.sub);
+    const team = await this.teamsService.getMyTeamEntity(user.sub);
     if (team.id !== task.teamId) {
       throw new ForbiddenException('Task không thuộc Team của bạn.');
     }
     return team;
   }
 
-  private assertTeamLeader(user: JwtPayload, teamId: string): void {
-    if (this.teamsService.getTeamMemberRole(teamId, user.sub) !== 'LEADER') {
+  private async assertTeamLeader(
+    user: JwtPayload,
+    teamId: string,
+  ): Promise<void> {
+    if ((await this.teamsService.getTeamMemberRole(teamId, user.sub)) !== 'LEADER') {
       throw new ForbiddenException('Chỉ Leader hiện tại của Team mới được phân công công việc.');
     }
   }
 
-  private assertAssignedMember(
+  private async assertAssignedMember(
     user: JwtPayload,
     teamId: string,
     assignmentType: 'INDIVIDUAL' | 'TEAM' | null,
     assignedUserId: string | null,
-  ): void {
-    const memberRole = this.teamsService.getTeamMemberRole(teamId, user.sub);
+  ): Promise<void> {
+    const memberRole = await this.teamsService.getTeamMemberRole(
+      teamId,
+      user.sub,
+    );
     if (!memberRole) throw new ForbiddenException('Bạn không thuộc Team của công việc này.');
     if (assignmentType === 'TEAM') return;
     if (
@@ -396,8 +432,11 @@ export class TasksService {
     }
   }
 
-  private assertTeamMember(teamId: string, userId: string): void {
-    if (!this.teamsService.getTeamMemberRole(teamId, userId)) {
+  private async assertTeamMember(
+    teamId: string,
+    userId: string,
+  ): Promise<void> {
+    if (!(await this.teamsService.getTeamMemberRole(teamId, userId))) {
       throw new ConflictException({
         code: 'ASSIGNEE_NOT_IN_TEAM',
         message: 'Người được giao phải là thành viên của Team.',
@@ -497,17 +536,24 @@ export class TasksService {
     }
   }
 
-  private presentTask(task: TaskEntity) {
-    return {
-      ...task,
-      stateHistory: this.taskRepository.getStateHistory('TASK', task.id),
-      milestones: task.milestones.map((milestone) => ({
+  private async presentTask(task: TaskEntity) {
+    const stateHistory = await this.taskRepository.getStateHistory(
+      'TASK',
+      task.id,
+    );
+    const milestones = await Promise.all(
+      task.milestones.map(async (milestone) => ({
         ...milestone,
-        stateHistory: this.taskRepository.getStateHistory(
+        stateHistory: await this.taskRepository.getStateHistory(
           'MILESTONE',
           milestone.id,
         ),
       })),
+    );
+    return {
+      ...task,
+      stateHistory,
+      milestones,
     };
   }
 }

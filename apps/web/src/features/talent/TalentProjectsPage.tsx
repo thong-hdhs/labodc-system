@@ -1,6 +1,7 @@
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 import './talent-pages.css';
 
 interface PublicProject {
@@ -64,7 +65,7 @@ export const TalentProjectsPage: React.FC = () => {
       params.set('pageSize', '20');
       const query = params.toString();
       const response = await fetch(
-        `http://localhost:3000/api/v1/talent/discovery/projects?${query}`,
+        `${API_BASE}/talent/discovery/projects?${query}`,
       );
       if (!response.ok) throw new Error(await readError(response));
       const result = (await response.json()) as DiscoveryResponse;
@@ -94,7 +95,7 @@ export const TalentProjectsPage: React.FC = () => {
     setNotice('');
     try {
       const response = await fetch(
-        `http://localhost:3000/api/v1/talent/discovery/projects/${encodeURIComponent(projectId)}`,
+        `${API_BASE}/talent/discovery/projects/${encodeURIComponent(projectId)}`,
       );
       if (!response.ok) throw new Error(await readError(response));
       setSelectedProject((await response.json()) as PublicProject);
@@ -113,7 +114,7 @@ export const TalentProjectsPage: React.FC = () => {
     setNotice('');
     try {
       const response = await fetch(
-        `http://localhost:3000/api/v1/projects/${encodeURIComponent(projectId)}/applications`,
+        `${API_BASE}/projects/${encodeURIComponent(projectId)}/applications`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${accessToken}` },

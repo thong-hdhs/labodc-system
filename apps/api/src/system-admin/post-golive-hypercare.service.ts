@@ -4,12 +4,15 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
 import { ReleaseHandoverService } from './release-handover.service';
 import { ProductionGoliveService } from './production-golive.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   CreateDefenseGateD23SignoffDto,
   DefenseGateD23SignoffEntity,
@@ -19,7 +22,7 @@ import {
 } from './post-golive-hypercare.types';
 
 @Injectable()
-export class PostGoliveHypercareService {
+export class PostGoliveHypercareService implements OnModuleInit {
   private readonly drDrills: HypercareDrDrillEntity[] = [];
   private drillSequence = 1;
   private defenseSignoff: DefenseGateD23SignoffEntity | null = null;
@@ -29,12 +32,29 @@ export class PostGoliveHypercareService {
     private readonly productionReadinessService: ProductionReadinessService,
     private readonly releaseHandoverService: ReleaseHandoverService,
     private readonly productionGoliveService: ProductionGoliveService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
 
-  executeDrBackupRestoreDrill(
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const [drills, signoffs] = await Promise.all([
+      this.recordStore.listByKind<HypercareDrDrillEntity>('DR_DRILL'),
+      this.recordStore.listByKind<DefenseGateD23SignoffEntity>(
+        'HYPERCARE_D23_SIGNOFF',
+      ),
+    ]);
+    this.drDrills.push(...drills);
+    this.drillSequence = this.drDrills.length + 1;
+    if (signoffs.length > 0) {
+      this.defenseSignoff = signoffs[signoffs.length - 1];
+    }
+  }
+
+  async executeDrBackupRestoreDrill(
     user: JwtPayload,
     dto: ExecuteDrDrillDto,
-  ): HypercareDrDrillEntity {
+  ): Promise<HypercareDrDrillEntity> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -66,7 +86,7 @@ export class PostGoliveHypercareService {
     }
 
     const recon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const targetRtoSeconds = 300;
     const withinDrSla =
       dto.measuredRtoSeconds <= targetRtoSeconds && recon.invariantHold;
@@ -93,6 +113,7 @@ export class PostGoliveHypercareService {
     };
 
     this.drDrills.push(drill);
+    await this.recordStore?.append('DR_DRILL', drill);
     return drill;
   }
 
@@ -108,9 +129,9 @@ export class PostGoliveHypercareService {
     return this.drDrills;
   }
 
-  getHypercareOperationsStatus(
+  async getHypercareOperationsStatus(
     user: JwtPayload,
-  ): HypercareOperationsStatusDto {
+  ): Promise<HypercareOperationsStatusDto> {
     if (
       user.role !== UserRole.SYSTEM_ADMIN &&
       user.role !== UserRole.LAB_ADMIN
@@ -120,10 +141,10 @@ export class PostGoliveHypercareService {
       );
     }
 
-    const probes = this.productionReadinessService.getSystemProbes();
+    const probes = await this.productionReadinessService.getSystemProbes();
     const sla = this.productionReadinessService.listSlaBenchmarks(user);
     const recon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     const mobileContract =
       this.productionGoliveService.verifyMobileCompanionContract(user);
     const latestDrill =
@@ -212,6 +233,7 @@ export class PostGoliveHypercareService {
     };
 
     this.defenseSignoff = signoff;
+    void this.recordStore?.append('HYPERCARE_D23_SIGNOFF', signoff);
     return signoff;
   }
 }

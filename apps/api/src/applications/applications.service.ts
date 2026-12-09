@@ -10,24 +10,24 @@ import { AuthService } from '../auth/auth.service';
 import { ProjectsService } from '../projects/projects.service';
 import { TalentService } from '../talent/talent.service';
 import { ApplicationRepository } from './application.repository';
-import { MentorAssignmentRepository } from './mentor-assignment.repository';
-import { MentorInvitationRepository } from './mentor-invitation.repository';
 import {
   ApplicationEntity,
   ApplicationStatus,
   ApplicationWithProject,
   DecideApplicationDto,
   InterviewOutcome,
+  InviteMentorDto,
+  MentorApplication,
   MentorAssignmentHistoryEntity,
   MentorInvitationEntity,
   MentorInvitationStatus,
   MentorInvitationWithProject,
-  MentorApplication,
   MentorProjectAssignment,
-  InviteMentorDto,
   RecordInterviewResultDto,
   TERMINAL_APPLICATION_STATUSES,
 } from './application.types';
+import { MentorAssignmentRepository } from './mentor-assignment.repository';
+import { MentorInvitationRepository } from './mentor-invitation.repository';
 
 @Injectable()
 export class ApplicationsService {
@@ -40,10 +40,10 @@ export class ApplicationsService {
     private readonly talent: TalentService,
   ) {}
 
-  submit(user: JwtPayload, projectId: string): ApplicationEntity {
+  async submit(user: JwtPayload, projectId: string): Promise<ApplicationEntity> {
     this.assertTalent(user);
 
-    const eligibility = this.projects.checkRecruitmentEligibility(projectId);
+    const eligibility = await this.projects.checkRecruitmentEligibility(projectId);
     if (!eligibility.isOpenForApplications) {
       throw new ConflictException({
         code: 'PROJECT_NOT_ACCEPTING_APPLICATIONS',
@@ -54,25 +54,29 @@ export class ApplicationsService {
     return this.applications.create(projectId, user.sub);
   }
 
-  listMine(user: JwtPayload): ApplicationWithProject[] {
+  async listMine(user: JwtPayload): Promise<ApplicationWithProject[]> {
     this.assertTalent(user);
-    return this.applications.findByApplicant(user.sub).map((application) => {
-      return {
+    const items = await this.applications.findByApplicant(user.sub);
+    return Promise.all(
+      items.map(async (application) => ({
         ...application,
-        project: this.projects.getApplicationProjectSummary(
+        project: await this.projects.getApplicationProjectSummary(
           application.projectId,
         ),
-        requiresInterview: this.projects.getProjectInterviewRequirement(
+        requiresInterview: await this.projects.getProjectInterviewRequirement(
           application.projectId,
         ),
-        stateHistory: this.applications.getHistory(application.id),
-      };
-    });
+        stateHistory: await this.applications.getHistory(application.id),
+      })),
+    );
   }
 
-  withdraw(user: JwtPayload, applicationId: string): ApplicationEntity {
+  async withdraw(
+    user: JwtPayload,
+    applicationId: string,
+  ): Promise<ApplicationEntity> {
     this.assertTalent(user);
-    const application = this.applications.findById(applicationId);
+    const application = await this.applications.findById(applicationId);
     if (!application) {
       throw new NotFoundException('Không tìm thấy đơn ứng tuyển.');
     }
@@ -88,22 +92,22 @@ export class ApplicationsService {
     return this.applications.withdraw(application, user.sub);
   }
 
-  inviteMentor(
+  async inviteMentor(
     actor: JwtPayload,
     projectId: string,
     input: InviteMentorDto,
-  ): {
+  ): Promise<{
     invitation: MentorInvitationEntity;
     currentAssignment: MentorProjectAssignment | null;
     history: MentorAssignmentHistoryEntity[];
-  } {
+  }> {
     this.assertLabAdmin(actor);
-    this.assertProjectAllowsMentorAssignment(projectId);
+    await this.assertProjectAllowsMentorAssignment(projectId);
     if (!input || typeof input.mentorUserId !== 'string') {
       throw new BadRequestException('mentorUserId là bắt buộc.');
     }
 
-    const mentor = this.auth.findUserById(input.mentorUserId);
+    const mentor = await this.auth.findUserById(input.mentorUserId);
     if (
       !mentor ||
       mentor.role !== UserRole.MENTOR ||
@@ -112,39 +116,44 @@ export class ApplicationsService {
       throw new BadRequestException('Tài khoản được chọn không phải Mentor hợp lệ.');
     }
 
-    const invitation = this.mentorInvitations.create(
+    const invitation = await this.mentorInvitations.create(
       projectId,
       mentor.id,
       actor.sub,
     );
-    this.mentorAssignments.unassign(projectId, actor.sub);
+    await this.mentorAssignments.unassign(projectId, actor.sub);
     return {
       invitation,
-      currentAssignment: this.mentorAssignments.findByProject(projectId),
-      history: this.mentorAssignments.getHistory(projectId),
+      currentAssignment: await this.mentorAssignments.findByProject(projectId),
+      history: await this.mentorAssignments.getHistory(projectId),
     };
   }
 
-  listMentorInvitations(user: JwtPayload): MentorInvitationWithProject[] {
+  async listMentorInvitations(
+    user: JwtPayload,
+  ): Promise<MentorInvitationWithProject[]> {
     this.assertMentor(user);
-    return this.mentorInvitations.findByMentor(user.sub).map((invitation) => {
-      const project = this.projects.getApplicationProjectSummary(
-        invitation.projectId,
-      );
-      return {
-        ...invitation,
-        project: { code: project.code, title: project.title },
-      };
-    });
+    const invitations = await this.mentorInvitations.findByMentor(user.sub);
+    return Promise.all(
+      invitations.map(async (invitation) => {
+        const project = await this.projects.getApplicationProjectSummary(
+          invitation.projectId,
+        );
+        return {
+          ...invitation,
+          project: { code: project.code, title: project.title },
+        };
+      }),
+    );
   }
 
-  respondToMentorInvitation(
+  async respondToMentorInvitation(
     user: JwtPayload,
     invitationId: string,
     accept: boolean,
-  ): MentorInvitationWithProject {
+  ): Promise<MentorInvitationWithProject> {
     this.assertMentor(user);
-    const invitation = this.mentorInvitations.findById(invitationId);
+    const invitation = await this.mentorInvitations.findById(invitationId);
     if (!invitation || invitation.mentorUserId !== user.sub) {
       throw new NotFoundException('Không tìm thấy lời mời Mentor.');
     }
@@ -155,7 +164,7 @@ export class ApplicationsService {
       });
     }
 
-    const mentor = this.auth.findUserById(user.sub);
+    const mentor = await this.auth.findUserById(user.sub);
     if (
       !mentor ||
       mentor.role !== UserRole.MENTOR ||
@@ -167,8 +176,8 @@ export class ApplicationsService {
     }
 
     if (accept) {
-      this.assertProjectAllowsMentorAssignment(invitation.projectId);
-      this.mentorAssignments.assign(
+      await this.assertProjectAllowsMentorAssignment(invitation.projectId);
+      await this.mentorAssignments.assign(
         invitation.projectId,
         user.sub,
         invitation.invitedBy,
@@ -177,8 +186,8 @@ export class ApplicationsService {
     const status = accept
       ? MentorInvitationStatus.ACCEPTED
       : MentorInvitationStatus.DECLINED;
-    const updated = this.mentorInvitations.respond(invitation, status);
-    const project = this.projects.getApplicationProjectSummary(
+    const updated = await this.mentorInvitations.respond(invitation, status);
+    const project = await this.projects.getApplicationProjectSummary(
       invitation.projectId,
     );
     return {
@@ -191,11 +200,13 @@ export class ApplicationsService {
     user: JwtPayload,
   ): Promise<MentorApplication[]> {
     this.assertMentor(user);
-    const assignedApplications = this.mentorAssignments
-      .findByMentor(user.sub)
-      .flatMap((assignment) =>
+    const assignments = await this.mentorAssignments.findByMentor(user.sub);
+    const projectApps = await Promise.all(
+      assignments.map((assignment) =>
         this.applications.findByProject(assignment.projectId),
-      );
+      ),
+    );
+    const assignedApplications = projectApps.flat();
     return Promise.all(
       assignedApplications.map((application) =>
         this.toMentorApplication(application),
@@ -207,7 +218,7 @@ export class ApplicationsService {
     user: JwtPayload,
     applicationId: string,
   ): Promise<MentorApplication> {
-    const application = this.getAssignedApplication(user, applicationId);
+    const application = await this.getAssignedApplication(user, applicationId);
     if (application.status !== ApplicationStatus.SUBMITTED) {
       throw this.invalidMentorTransition(
         application.status,
@@ -215,14 +226,14 @@ export class ApplicationsService {
       );
     }
 
-    this.applications.appendReviewEvent(
+    await this.applications.appendReviewEvent(
       application.id,
       user.sub,
       'REVIEW_STARTED',
       null,
       null,
     );
-    const updated = this.applications.transition(
+    const updated = await this.applications.transition(
       application,
       user.sub,
       ApplicationStatus.UNDER_REVIEW,
@@ -235,10 +246,11 @@ export class ApplicationsService {
     applicationId: string,
     input: RecordInterviewResultDto,
   ): Promise<MentorApplication> {
-    const application = this.getAssignedApplication(user, applicationId);
+    const application = await this.getAssignedApplication(user, applicationId);
     if (
-      this.projects.getProjectInterviewRequirement(application.projectId) !==
-      true
+      (await this.projects.getProjectInterviewRequirement(
+        application.projectId,
+      )) !== true
     ) {
       throw new ConflictException({
         code: 'INTERVIEW_NOT_REQUIRED',
@@ -259,14 +271,14 @@ export class ApplicationsService {
     }
 
     const internalNote = this.normalizeInternalNote(input.internalNote);
-    this.applications.appendReviewEvent(
+    await this.applications.appendReviewEvent(
       application.id,
       user.sub,
       'INTERVIEW_RESULT',
       input.outcome,
       internalNote,
     );
-    const updated = this.applications.transition(
+    const updated = await this.applications.transition(
       application,
       user.sub,
       ApplicationStatus.INTERVIEW,
@@ -279,8 +291,8 @@ export class ApplicationsService {
     applicationId: string,
     input: DecideApplicationDto,
   ): Promise<MentorApplication> {
-    const application = this.getAssignedApplication(user, applicationId);
-    const requiresInterview = this.projects.getProjectInterviewRequirement(
+    const application = await this.getAssignedApplication(user, applicationId);
+    const requiresInterview = await this.projects.getProjectInterviewRequirement(
       application.projectId,
     );
     const expectedStatus = requiresInterview
@@ -299,14 +311,14 @@ export class ApplicationsService {
       );
     }
 
-    this.applications.appendReviewEvent(
+    await this.applications.appendReviewEvent(
       application.id,
       user.sub,
       'APPLICATION_DECISION',
       null,
       this.normalizeInternalNote(input.internalNote),
     );
-    const updated = this.applications.transition(
+    const updated = await this.applications.transition(
       application,
       user.sub,
       input.status,
@@ -338,8 +350,10 @@ export class ApplicationsService {
     }
   }
 
-  private assertProjectAllowsMentorAssignment(projectId: string): void {
-    const project = this.projects.getApplicationProjectSummary(projectId);
+  private async assertProjectAllowsMentorAssignment(
+    projectId: string,
+  ): Promise<void> {
+    const project = await this.projects.getApplicationProjectSummary(projectId);
     if (
       project.status !== ProjectStatus.PUBLISHED &&
       project.status !== ProjectStatus.RECRUITMENT_CLOSED &&
@@ -352,16 +366,16 @@ export class ApplicationsService {
     }
   }
 
-  private getAssignedApplication(
+  private async getAssignedApplication(
     user: JwtPayload,
     applicationId: string,
-  ): ApplicationEntity {
+  ): Promise<ApplicationEntity> {
     this.assertMentor(user);
-    const application = this.applications.findById(applicationId);
+    const application = await this.applications.findById(applicationId);
     if (!application) {
       throw new NotFoundException('Không tìm thấy đơn ứng tuyển.');
     }
-    const assignment = this.mentorAssignments.findByProject(
+    const assignment = await this.mentorAssignments.findByProject(
       application.projectId,
     );
     if (!assignment || assignment.mentorUserId !== user.sub) {
@@ -375,26 +389,26 @@ export class ApplicationsService {
   private async toMentorApplication(
     application: ApplicationEntity,
   ): Promise<MentorApplication> {
-    const candidate = this.auth.findUserById(application.applicantUserId);
+    const candidate = await this.auth.findUserById(application.applicantUserId);
     if (!candidate) {
       throw new NotFoundException('Không tìm thấy tài khoản ứng viên.');
     }
     return {
       ...application,
-      project: this.projects.getApplicationProjectSummary(
+      project: await this.projects.getApplicationProjectSummary(
         application.projectId,
       ),
-      requiresInterview: this.projects.getProjectInterviewRequirement(
+      requiresInterview: await this.projects.getProjectInterviewRequirement(
         application.projectId,
       ),
-      stateHistory: this.applications.getHistory(application.id),
+      stateHistory: await this.applications.getHistory(application.id),
       candidate: {
         userId: candidate.id,
         fullName: candidate.fullName,
         email: candidate.email,
         profile: await this.talent.getProfileForMentor(candidate.id),
       },
-      reviewEvents: this.applications.getReviewEvents(application.id),
+      reviewEvents: await this.applications.getReviewEvents(application.id),
     };
   }
 

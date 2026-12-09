@@ -52,8 +52,8 @@ describe('ProjectsService Unit Tests (D7 - REQ-ENT-02)', () => {
     service = new ProjectsService(proposalRepository, enterpriseRepository);
   });
 
-  it('Cho phép doanh nghiệp chưa VERIFIED lưu bản nháp (DRAFT) nhưng chặn khi bấm gửi duyệt (SUBMIT)', () => {
-    enterpriseRepository.create(enterpriseA.sub, {
+  it('Cho phép doanh nghiệp chưa VERIFIED lưu bản nháp (DRAFT) nhưng chặn khi bấm gửi duyệt (SUBMIT)', async () => {
+    await enterpriseRepository.create(enterpriseA.sub, {
       companyName: 'Công ty Cổ phần Logistics A',
       taxCode: '0311112222',
       industry: 'Logistics',
@@ -63,16 +63,16 @@ describe('ProjectsService Unit Tests (D7 - REQ-ENT-02)', () => {
       contactPhone: '0901112222',
     });
 
-    const draft = service.createDraftProposal(enterpriseA, fullProposalDto);
+    const draft = await service.createDraftProposal(enterpriseA, fullProposalDto);
     expect(draft.status).toBe(ProjectStatus.DRAFT);
 
-    expect(() => service.submitProposal(enterpriseA, draft.id)).toThrow(
+    await expect(service.submitProposal(enterpriseA, draft.id)).rejects.toThrow(
       BadRequestException,
     );
   });
 
-  it('Cho phép gửi duyệt (SUBMITTED) khi doanh nghiệp đã VERIFIED và khóa chỉnh sửa sau khi gửi (409 Conflict)', () => {
-    const profile = enterpriseRepository.create(enterpriseA.sub, {
+  it('Cho phép gửi duyệt (SUBMITTED) khi doanh nghiệp đã VERIFIED và khóa chỉnh sửa sau khi gửi (409 Conflict)', async () => {
+    const profile = await enterpriseRepository.create(enterpriseA.sub, {
       companyName: 'Công ty Cổ phần Logistics A',
       taxCode: '0311112222',
       industry: 'Logistics',
@@ -82,37 +82,37 @@ describe('ProjectsService Unit Tests (D7 - REQ-ENT-02)', () => {
       contactPhone: '0901112222',
     });
 
-    enterpriseRepository.updateVerification(
+    await enterpriseRepository.updateVerification(
       profile.id,
       EnterpriseVerificationStatus.VERIFIED,
       'lab-admin-id',
       'Đã xác minh MST',
     );
 
-    const draft = service.createDraftProposal(enterpriseA, fullProposalDto);
-    const submitted = service.submitProposal(enterpriseA, draft.id);
+    const draft = await service.createDraftProposal(enterpriseA, fullProposalDto);
+    const submitted = await service.submitProposal(enterpriseA, draft.id);
 
     expect(submitted.status).toBe(ProjectStatus.SUBMITTED);
     expect(submitted.submittedAt).toBeDefined();
 
-    expect(() =>
+    await expect(
       service.updateProposal(enterpriseA, draft.id, {
         title: 'Cố tình sửa sau khi đã gửi duyệt',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
   });
 
-  it('Chặn Doanh nghiệp B xem hoặc sửa bản nháp của Doanh nghiệp A (403 Forbidden)', () => {
-    const draftA = service.createDraftProposal(enterpriseA, fullProposalDto);
+  it('Chặn Doanh nghiệp B xem hoặc sửa bản nháp của Doanh nghiệp A (403 Forbidden)', async () => {
+    const draftA = await service.createDraftProposal(enterpriseA, fullProposalDto);
 
-    expect(() =>
+    await expect(
       service.updateProposal(enterpriseB, draftA.id, {
         title: 'Doanh nghiệp B sửa trộm',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    expect(() => service.getProposalDetail(enterpriseB, draftA.id)).toThrow(
-      ForbiddenException,
-    );
+    await expect(
+      service.getProposalDetail(enterpriseB, draftA.id),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

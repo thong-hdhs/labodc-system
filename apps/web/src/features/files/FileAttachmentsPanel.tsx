@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
-
-const API_BASE = 'http://localhost:3000/api/v1';
+import { API_BASE } from '../../core/config/api';
 
 export type FileCategory =
   | 'AVATAR'

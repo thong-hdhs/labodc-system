@@ -6,6 +6,7 @@ import {
   UserRole,
 } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface EnterpriseItem {
   id: string;
@@ -78,13 +79,13 @@ export const LabReviewQueuePage: React.FC = () => {
     if (!accessToken) return;
     const query = statusFilter ? `?status=${statusFilter}` : '';
     const [entRes, propRes, crRes] = await Promise.all([
-      fetch('http://localhost:3000/api/v1/enterprises', {
+      fetch(`${API_BASE}/enterprises`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
-      fetch(`http://localhost:3000/api/v1/lab-admin/proposals${query}`, {
+      fetch(`${API_BASE}/lab-admin/proposals${query}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
-      fetch('http://localhost:3000/api/v1/lab-admin/change-requests', {
+      fetch(`${API_BASE}/lab-admin/change-requests`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
     ]);
@@ -108,7 +109,7 @@ export const LabReviewQueuePage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
     const res = await fetch(
-      `http://localhost:3000/api/v1/enterprises/${id}/verify`,
+      `${API_BASE}/enterprises/${id}/verify`,
       {
         method: 'PATCH',
         headers: {
@@ -134,7 +135,7 @@ export const LabReviewQueuePage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
     const res = await fetch(
-      `http://localhost:3000/api/v1/lab-admin/proposals/${id}/approve`,
+      `${API_BASE}/lab-admin/proposals/${id}/approve`,
       {
         method: 'POST',
         headers: {
@@ -163,7 +164,7 @@ export const LabReviewQueuePage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
     const res = await fetch(
-      `http://localhost:3000/api/v1/lab-admin/proposals/${id}/${action}`,
+      `${API_BASE}/lab-admin/proposals/${id}/${action}`,
       {
         method: 'POST',
         headers: {
@@ -192,7 +193,7 @@ export const LabReviewQueuePage: React.FC = () => {
     setErrorMsg(null);
     const isoClose = new Date(`${closeDateInput}T23:59:59.000Z`).toISOString();
     const res = await fetch(
-      `http://localhost:3000/api/v1/lab-admin/projects/${id}/publish`,
+      `${API_BASE}/lab-admin/projects/${id}/publish`,
       {
         method: 'POST',
         headers: {
@@ -223,7 +224,7 @@ export const LabReviewQueuePage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
     const res = await fetch(
-      `http://localhost:3000/api/v1/lab-admin/projects/${id}/${endpoint}`,
+      `${API_BASE}/lab-admin/projects/${id}/${endpoint}`,
       {
         method: 'POST',
         headers: {
@@ -261,7 +262,7 @@ export const LabReviewQueuePage: React.FC = () => {
           };
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/lab-admin/change-requests/${requestId}/${action}`,
+      `${API_BASE}/lab-admin/change-requests/${requestId}/${action}`,
       {
         method: 'POST',
         headers: {

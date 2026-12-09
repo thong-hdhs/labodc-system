@@ -111,7 +111,7 @@ export class FilesService {
         if (!input.taskId || input.reportId) {
           throw new BadRequestException('Tệp Task cần taskId và không nhận reportId.');
         }
-        const task = this.tasks.assertCanAccessTaskFiles(
+        const task = await this.tasks.assertCanAccessTaskFiles(
           user,
           input.taskId,
           'UPLOAD',
@@ -125,7 +125,7 @@ export class FilesService {
         if (!input.reportId || input.taskId) {
           throw new BadRequestException('Tệp báo cáo cần reportId và không nhận taskId.');
         }
-        const report = this.reports.assertCanAccessReportFiles(
+        const report = await this.reports.assertCanAccessReportFiles(
           user,
           input.reportId,
           'UPLOAD',
@@ -228,14 +228,14 @@ export class FilesService {
   }
 
   async listTaskFiles(user: JwtPayload, taskId: string) {
-    this.tasks.assertCanAccessTaskFiles(user, taskId, 'READ');
+    await this.tasks.assertCanAccessTaskFiles(user, taskId, 'READ');
     return (await this.files.findByTask(taskId)).map((asset) =>
       this.presentFile(asset),
     );
   }
 
   async listReportFiles(user: JwtPayload, reportId: string) {
-    this.reports.assertCanAccessReportFiles(user, reportId, 'READ');
+    await this.reports.assertCanAccessReportFiles(user, reportId, 'READ');
     return (await this.files.findByReport(reportId)).map((asset) =>
       this.presentFile(asset),
     );
@@ -269,21 +269,21 @@ export class FilesService {
       if (user.sub === asset.ownerUserId) return;
       if (user.role === UserRole.LAB_ADMIN) return;
       if (asset.category === 'PORTFOLIO' && user.role === UserRole.MENTOR) {
-        const ownerTeam = this.teams.findTeamForMember(asset.ownerUserId);
+        const ownerTeam = await this.teams.findTeamForMember(asset.ownerUserId);
         if (!ownerTeam) {
           throw new ForbiddenException('Tệp portfolio không thuộc phạm vi Team của bạn.');
         }
-        this.teams.assertMentorProject(user, ownerTeam.projectId);
+        await this.teams.assertMentorProject(user, ownerTeam.projectId);
         return;
       }
       throw new ForbiddenException('Bạn không có quyền truy cập tệp hồ sơ này.');
     }
     if (asset.taskId) {
-      this.tasks.assertCanAccessTaskFiles(user, asset.taskId, action);
+      await this.tasks.assertCanAccessTaskFiles(user, asset.taskId, action);
       return;
     }
     if (asset.reportId) {
-      this.reports.assertCanAccessReportFiles(user, asset.reportId, action);
+      await this.reports.assertCanAccessReportFiles(user, asset.reportId, action);
       return;
     }
     throw new ForbiddenException('Tệp không có resource scope hợp lệ.');

@@ -132,18 +132,18 @@ describe('Day 13-14 — Team formation and task setup', () => {
       .expect(200);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     applications.clearAll();
     assignments.clearAll();
     teams.clearAll();
     tasks.clearAll();
-    assignments.assign(projectId, '00000000-0000-4000-8000-000000000004', 'lab');
+    await assignments.assign(projectId, '00000000-0000-4000-8000-000000000004', 'lab');
 
     acceptedApplicationIds = [
-      addApplication(talentId, ApplicationStatus.ACCEPTED),
-      addApplication(leaderId, ApplicationStatus.ACCEPTED),
+      await addApplication(talentId, ApplicationStatus.ACCEPTED),
+      await addApplication(leaderId, ApplicationStatus.ACCEPTED),
     ];
-    submittedApplicationId = addApplication(otherUserId, ApplicationStatus.SUBMITTED);
+    submittedApplicationId = await addApplication(otherUserId, ApplicationStatus.SUBMITTED);
   });
 
   afterAll(async () => {
@@ -266,14 +266,14 @@ describe('Day 13-14 — Team formation and task setup', () => {
         registrationCloseAt: new Date(Date.now() + 86_400_000).toISOString(),
       })
       .expect(200);
-    assignments.assign(
+    await assignments.assign(
       secondProjectId,
       '00000000-0000-4000-8000-000000000004',
       'lab',
     );
     const secondProjectApplications = [
-      addApplicationForProject(secondProjectId, talentId),
-      addApplicationForProject(secondProjectId, leaderId),
+      await addApplicationForProject(secondProjectId, talentId),
+      await addApplicationForProject(secondProjectId, leaderId),
     ];
 
     await request(app.getHttpServer())
@@ -633,13 +633,13 @@ describe('Day 13-14 — Team formation and task setup', () => {
     return addApplicationForProject(projectId, applicantUserId, status);
   }
 
-  function addApplicationForProject(
+  async function addApplicationForProject(
     targetProjectId: string,
     applicantUserId: string,
     status: ApplicationStatus = ApplicationStatus.ACCEPTED,
   ) {
-    const application = applications.create(targetProjectId, applicantUserId);
-    applications.transition(
+    const application = await applications.create(targetProjectId, applicantUserId);
+    await applications.transition(
       application,
       '00000000-0000-4000-8000-000000000004',
       status,

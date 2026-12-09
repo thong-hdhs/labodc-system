@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface MobileEndpointItem {
   featureModule: string;
@@ -47,10 +48,10 @@ export const ProductionGoLiveGateD21Panel: React.FC = () => {
     if (!accessToken) return;
     try {
       const [mobRes, gateRes] = await Promise.all([
-        fetch('/api/v1/system-admin/golive/mobile-contract', {
+        fetch(`${API_BASE}/system-admin/golive/mobile-contract`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
-        fetch('/api/v1/system-admin/golive/gate-d21-status', {
+        fetch(`${API_BASE}/system-admin/golive/gate-d21-status`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         }),
       ]);
@@ -79,7 +80,7 @@ export const ProductionGoLiveGateD21Panel: React.FC = () => {
     setError(null);
     setMessage(null);
     try {
-      const res = await fetch('/api/v1/system-admin/golive/smoke-runs', {
+      const res = await fetch(`${API_BASE}/system-admin/golive/smoke-runs`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -108,7 +109,7 @@ export const ProductionGoLiveGateD21Panel: React.FC = () => {
     setError(null);
     setMessage(null);
     try {
-      const res = await fetch('/api/v1/system-admin/golive/gate-d21-signoff', {
+      const res = await fetch(`${API_BASE}/system-admin/golive/gate-d21-signoff`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

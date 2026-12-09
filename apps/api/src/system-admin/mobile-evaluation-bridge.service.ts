@@ -4,11 +4,14 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { randomUUID } from 'crypto';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { ProductionReadinessService } from './production-readiness.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   CreateEvaluationPayoutReconciliationDto,
   CreateGateD26SignoffDto,
@@ -17,14 +20,28 @@ import {
 } from './mobile-evaluation-bridge.types';
 
 @Injectable()
-export class MobileEvaluationBridgeService {
+export class MobileEvaluationBridgeService implements OnModuleInit {
   private readonly reconciliations: EvaluationPayoutReconciliationEntity[] = [];
   private readonly signoffs: GateD26SignoffEntity[] = [];
 
   constructor(
     private readonly financeEscrowService: FinanceEscrowService,
     private readonly productionReadinessService: ProductionReadinessService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const [recons, signoffs] = await Promise.all([
+      this.recordStore.listByKind<EvaluationPayoutReconciliationEntity>(
+        'D26_EVAL_RECONCILIATION',
+      ),
+      this.recordStore.listByKind<GateD26SignoffEntity>('D26_GATE_SIGNOFF'),
+    ]);
+    this.reconciliations.push(...recons);
+    this.signoffs.push(...signoffs);
+  }
 
   reconcileEvaluationToPayout(
     user: JwtPayload,
@@ -100,13 +117,14 @@ export class MobileEvaluationBridgeService {
     };
 
     this.reconciliations.push(entity);
+    void this.recordStore?.append('D26_EVAL_RECONCILIATION', entity);
     return entity;
   }
 
-  signOffGateD26(
+  async signOffGateD26(
     user: JwtPayload,
     dto: CreateGateD26SignoffDto,
-  ): GateD26SignoffEntity {
+  ): Promise<GateD26SignoffEntity> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có quyền ký nghiệm thu đóng cổng Gate D26',
@@ -115,12 +133,12 @@ export class MobileEvaluationBridgeService {
 
     const recon = this.reconciliations.find(
       (item) =>
-        item.id === dto.reconciliationId ||
-        item.reconciliationCode === dto.reconciliationId,
+        item.id === dto?.reconciliationId ||
+        item.reconciliationCode === dto?.reconciliationId,
     );
     if (!recon) {
       throw new NotFoundException(
-        `Không tìm thấy bản ghi đối soát Evaluation-Payout: ${dto.reconciliationId}`,
+        `Không tìm thấy bản ghi đối soát Evaluation-Payout: ${dto?.reconciliationId}`,
       );
     }
 
@@ -131,7 +149,7 @@ export class MobileEvaluationBridgeService {
     }
 
     const ledgerSummary =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     if (!ledgerSummary.invariantHold) {
       throw new ConflictException(
         'LEDGER_INVARIANT_VIOLATION: Sổ cái 70/20/10 không cân bằng, từ chối ký Gate D26',
@@ -162,6 +180,7 @@ export class MobileEvaluationBridgeService {
     };
 
     this.signoffs.push(signoff);
+    await this.recordStore?.append('D26_GATE_SIGNOFF', signoff);
     return signoff;
   }
 

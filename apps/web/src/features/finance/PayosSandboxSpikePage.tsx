@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface PayosOrderItem {
   id: string;
@@ -126,7 +127,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
 
   const loadOrders = async () => {
     if (!accessToken) return;
-    const res = await fetch('http://localhost:3000/api/v1/payments/orders', {
+    const res = await fetch(`${API_BASE}/payments/orders`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (res.ok) {
@@ -137,7 +138,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
   const loadProjectLedger = async (targetProjectId = projectId) => {
     if (!accessToken || !targetProjectId) return;
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/projects/${targetProjectId}/ledger`,
+      `${API_BASE}/payments/projects/${targetProjectId}/ledger`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -150,7 +151,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
   const loadGlobalReconciliation = async () => {
     if (!accessToken) return;
     const res = await fetch(
-      'http://localhost:3000/api/v1/payments/reconciliation/summary',
+      `${API_BASE}/payments/reconciliation/summary`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -171,7 +172,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
 
-    const res = await fetch('http://localhost:3000/api/v1/payments/orders', {
+    const res = await fetch(`${API_BASE}/payments/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -201,7 +202,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/orders/${orderCode}/simulate-signed-webhook`,
+      `${API_BASE}/payments/orders/${orderCode}/simulate-signed-webhook`,
       {
         method: 'POST',
         headers: {
@@ -232,7 +233,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
 
-    const res = await fetch('http://localhost:3000/api/v1/payments/milestones', {
+    const res = await fetch(`${API_BASE}/payments/milestones`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -262,7 +263,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/confirm-escrow`,
+      `${API_BASE}/payments/milestones/${milestoneId}/confirm-escrow`,
       {
         method: 'POST',
         headers: {
@@ -293,7 +294,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/submit-deliverable`,
+      `${API_BASE}/payments/milestones/${milestoneId}/submit-deliverable`,
       {
         method: 'POST',
         headers: {
@@ -326,7 +327,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/accept-and-split`,
+      `${API_BASE}/payments/milestones/${milestoneId}/accept-and-split`,
       {
         method: 'POST',
         headers: {
@@ -359,7 +360,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/sync-payos-webhook`,
+      `${API_BASE}/payments/milestones/${milestoneId}/sync-payos-webhook`,
       {
         method: 'POST',
         headers: {
@@ -390,7 +391,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/request-revision`,
+      `${API_BASE}/payments/milestones/${milestoneId}/request-revision`,
       {
         method: 'POST',
         headers: {
@@ -419,7 +420,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      `http://localhost:3000/api/v1/payments/milestones/${milestoneId}/refund-escrow`,
+      `${API_BASE}/payments/milestones/${milestoneId}/refund-escrow`,
       {
         method: 'POST',
         headers: {

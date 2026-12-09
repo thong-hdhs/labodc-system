@@ -1,19 +1,49 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { optionalTypeOrmFeature } from '../database/database.module';
+import {
+  DisbursementAllocationOrmEntity,
+  DisbursementPayoutOrderOrmEntity,
+  FinancialDisputeTicketOrmEntity,
+  LedgerEntryOrmEntity,
+  PayosPaymentOrderOrmEntity,
+  PayosWebhookEventOrmEntity,
+  ProjectClosureDossierOrmEntity,
+  ProjectMilestoneOrmEntity,
+  ProjectSettlementReportOrmEntity,
+  TeamMemberPayoutAllocationOrmEntity,
+} from '../database/entities/payments.entities';
 import { ProjectsModule } from '../projects/projects.module';
-import { PaymentsSpikeController } from './payments-spike.controller';
-import { PaymentsSpikeService } from './payments-spike.service';
+import { TeamsModule } from '../teams/teams.module';
 import { FinanceEscrowController } from './finance-escrow.controller';
 import { FinanceEscrowService } from './finance-escrow.service';
+import { FinancialClosureController } from './financial-closure.controller';
+import { FinancialClosureService } from './financial-closure.service';
+import { PaymentsSpikeController } from './payments-spike.controller';
+import { PaymentsSpikeService } from './payments-spike.service';
 import { ProjectSettlementController } from './project-settlement.controller';
 import { ProjectSettlementService } from './project-settlement.service';
 import { TeamPayoutController } from './team-payout.controller';
 import { TeamPayoutService } from './team-payout.service';
-import { FinancialClosureController } from './financial-closure.controller';
-import { FinancialClosureService } from './financial-closure.service';
 
 @Module({
-  imports: [AuthModule, ProjectsModule],
+  imports: [
+    ...optionalTypeOrmFeature([
+      PayosPaymentOrderOrmEntity,
+      PayosWebhookEventOrmEntity,
+      ProjectMilestoneOrmEntity,
+      LedgerEntryOrmEntity,
+      DisbursementAllocationOrmEntity,
+      ProjectSettlementReportOrmEntity,
+      TeamMemberPayoutAllocationOrmEntity,
+      DisbursementPayoutOrderOrmEntity,
+      FinancialDisputeTicketOrmEntity,
+      ProjectClosureDossierOrmEntity,
+    ]),
+    AuthModule,
+    ProjectsModule,
+    TeamsModule,
+  ],
   controllers: [
     PaymentsSpikeController,
     FinanceEscrowController,

@@ -51,8 +51,8 @@ describe('PostGoliveHypercareService Unit Tests (D23 - Hypercare Monitoring, DR 
     );
   });
 
-  it('Thực thi diễn tập DR Drill đạt chuẩn RTO <= 300s, RPO = 0 và cho phép SYSTEM_ADMIN ký đóng cổng Gate D23', () => {
-    const drill = hypercareService.executeDrBackupRestoreDrill(labAdmin, {
+  it('Thực thi diễn tập DR Drill đạt chuẩn RTO <= 300s, RPO = 0 và cho phép SYSTEM_ADMIN ký đóng cổng Gate D23', async () => {
+    const drill = await hypercareService.executeDrBackupRestoreDrill(labAdmin, {
       scenarioName: 'Khôi phục Snapshot PostgreSQL & Đối soát Sổ cái 70/20/10',
       measuredRtoSeconds: 45,
       drillNote: 'Hoàn tất khôi phục dữ liệu không mất giao dịch nào.',
@@ -83,8 +83,8 @@ describe('PostGoliveHypercareService Unit Tests (D23 - Hypercare Monitoring, DR 
     expect(signoff.gateStatus).toBe('PASSED_AND_DEFENSE_READY');
   });
 
-  it('Chặn ký đóng cổng Gate D23 nếu diễn tập DR Drill vượt ngưỡng RTO > 300s (409 Conflict)', () => {
-    const slowDrill = hypercareService.executeDrBackupRestoreDrill(sysAdmin, {
+  it('Chặn ký đóng cổng Gate D23 nếu diễn tập DR Drill vượt ngưỡng RTO > 300s (409 Conflict)', async () => {
+    const slowDrill = await hypercareService.executeDrBackupRestoreDrill(sysAdmin, {
       scenarioName: 'Diễn tập khôi phục chậm vượt ngưỡng RTO 300s',
       measuredRtoSeconds: 420,
       drillNote: 'Thử nghiệm kịch bản RTO vượt quá 300 giây.',

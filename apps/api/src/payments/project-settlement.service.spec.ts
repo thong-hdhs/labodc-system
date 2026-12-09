@@ -30,7 +30,7 @@ describe('ProjectSettlementService Unit Tests (D15 - Progress Reports & 70/20/10
     status: UserStatus.ACTIVE,
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     proposalRepo = new ProjectProposalRepository();
     financeEscrowService = new FinanceEscrowService(proposalRepo);
     settlementService = new ProjectSettlementService(
@@ -38,7 +38,7 @@ describe('ProjectSettlementService Unit Tests (D15 - Progress Reports & 70/20/10
       financeEscrowService,
     );
 
-    const draft = proposalRepo.createDraft({
+    const draft = await proposalRepo.createDraft({
       ownerUserId: enterpriseA.sub,
       enterpriseId: 'ent-d15',
       companyName: 'Công ty Cổ phần Logistics D15',
@@ -47,15 +47,15 @@ describe('ProjectSettlementService Unit Tests (D15 - Progress Reports & 70/20/10
         budgetAmount: 20000000,
       },
     });
-    proposalRepo.saveEntity({
+    await proposalRepo.saveEntity({
       ...draft,
       status: ProjectStatus.IN_PROGRESS,
     });
     projectId = draft.id;
   });
 
-  it('Chặn Doanh nghiệp tự nộp báo cáo tiến độ của nhóm sinh viên (403 Forbidden) và kiểm tra summary >= 15 ký tự', () => {
-    expect(() =>
+  it('Chặn Doanh nghiệp tự nộp báo cáo tiến độ của nhóm sinh viên (403 Forbidden) và kiểm tra summary >= 15 ký tự', async () => {
+    await expect(
       settlementService.submitProgressReport(enterpriseA, {
         projectId,
         reportingWeek: 1,
@@ -63,9 +63,9 @@ describe('ProjectSettlementService Unit Tests (D15 - Progress Reports & 70/20/10
         healthStatus: ProjectHealthStatus.ON_TRACK,
         summary: 'Báo cáo hợp lệ trên 15 ký tự.',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    expect(() =>
+    await expect(
       settlementService.submitProgressReport(talentUser, {
         projectId,
         reportingWeek: 1,
@@ -73,11 +73,11 @@ describe('ProjectSettlementService Unit Tests (D15 - Progress Reports & 70/20/10
         healthStatus: ProjectHealthStatus.ON_TRACK,
         summary: 'Quá ngắn',
       }),
-    ).toThrow(BadRequestException);
+    ).rejects.toThrow(BadRequestException);
   });
 
-  it('Sinh viên nộp báo cáo tiến độ và xuất Biên bản Quyết toán khớp bất biến Sổ cái 100%', () => {
-    const report = settlementService.submitProgressReport(talentUser, {
+  it('Sinh viên nộp báo cáo tiến độ và xuất Biên bản Quyết toán khớp bất biến Sổ cái 100%', async () => {
+    const report = await settlementService.submitProgressReport(talentUser, {
       projectId,
       reportingWeek: 1,
       completionPercentage: 60,
@@ -87,7 +87,7 @@ describe('ProjectSettlementService Unit Tests (D15 - Progress Reports & 70/20/10
 
     expect(report.completionPercentage).toBe(60);
 
-    const cert = settlementService.getProjectSettlementCertificate(
+    const cert = await settlementService.getProjectSettlementCertificate(
       enterpriseA,
       projectId,
     );

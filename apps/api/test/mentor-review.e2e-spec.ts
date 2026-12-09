@@ -150,12 +150,12 @@ describe('Mentor application review and invitations (D11-D12)', () => {
         expect(body.currentAssignment).toBeNull();
       });
 
-    const pending = invitations.findByMentor(mentorUserId)[0];
+    const pending = (await invitations.findByMentor(mentorUserId))[0];
     await request(app.getHttpServer())
       .post(`/api/v1/mentor/me/invitations/${pending.id}/accept`)
       .set('Authorization', `Bearer ${mentorToken}`)
       .expect(200);
-    expect(assignments.getHistory(projectId)).toHaveLength(1);
+    expect(await assignments.getHistory(projectId)).toHaveLength(1);
 
     await request(app.getHttpServer())
       .post(`/api/v1/lab-admin/projects/${projectId}/mentor-invitations`)
@@ -288,7 +288,7 @@ describe('Mentor application review and invitations (D11-D12)', () => {
   });
 
   it('creates an in-app invitation, revokes the current assignment, and handles decline/reinvite', async () => {
-    assignments.assign(
+    await assignments.assign(
       projectId,
       mentorUserId,
       '00000000-0000-4000-8000-000000000002',
@@ -301,7 +301,7 @@ describe('Mentor application review and invitations (D11-D12)', () => {
       .expect(201);
     expect(sent.body.invitation.status).toBe('PENDING');
     expect(sent.body.currentAssignment).toBeNull();
-    expect(assignments.getHistory(projectId)).toEqual(
+    expect(await assignments.getHistory(projectId)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ action: 'UNASSIGNED' }),
       ]),
@@ -337,7 +337,7 @@ describe('Mentor application review and invitations (D11-D12)', () => {
       .set('Authorization', 'Bearer ' + mentorToken)
       .expect(200)
       .expect(({ body }) => expect(body.status).toBe('DECLINED'));
-    expect(assignments.findByProject(projectId)).toBeNull();
+    expect(await assignments.findByProject(projectId)).toBeNull();
 
     const reinvited = await request(app.getHttpServer())
       .post(`/api/v1/lab-admin/projects/${projectId}/mentor-invitations`)
@@ -351,7 +351,7 @@ describe('Mentor application review and invitations (D11-D12)', () => {
       .set('Authorization', 'Bearer ' + mentorToken)
       .expect(200)
       .expect(({ body }) => expect(body.status).toBe('ACCEPTED'));
-    expect(assignments.findByProject(projectId)?.mentorUserId).toBe(mentorUserId);
+    expect((await assignments.findByProject(projectId))?.mentorUserId).toBe(mentorUserId);
 
     await request(app.getHttpServer())
       .post(

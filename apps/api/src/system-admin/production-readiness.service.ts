@@ -3,10 +3,15 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { FinanceEscrowService } from '../payments/finance-escrow.service';
 import { PaymentsSpikeService } from '../payments/payments-spike.service';
+import { SystemAdminRecordStore } from './system-admin-record.store';
 import {
   CreateProductionReadinessSignoffDto,
   ProductionReadinessSignoffDto,
@@ -17,7 +22,7 @@ import {
 } from './production-readiness.types';
 
 @Injectable()
-export class ProductionReadinessService {
+export class ProductionReadinessService implements OnModuleInit {
   private readonly slaBenchmarks: SlaBenchmarkItemDto[] = [];
   private readonly signoffs: ProductionReadinessSignoffDto[] = [];
   private slaSeq = 1;
@@ -26,16 +31,47 @@ export class ProductionReadinessService {
   constructor(
     private readonly paymentsSpikeService: PaymentsSpikeService,
     private readonly financeEscrowService: FinanceEscrowService,
+    @Optional()
+    private readonly recordStore?: SystemAdminRecordStore,
+    @Optional()
+    @InjectDataSource()
+    private readonly dataSource?: DataSource,
   ) {}
 
-  getSystemProbes(): SystemProbesStatusDto {
+  async onModuleInit(): Promise<void> {
+    if (!this.recordStore?.isDatabaseBacked) return;
+    const [benchmarks, signoffs] = await Promise.all([
+      this.recordStore.listByKind<SlaBenchmarkItemDto>('SLA_BENCHMARK'),
+      this.recordStore.listByKind<ProductionReadinessSignoffDto>(
+        'READINESS_SIGNOFF',
+      ),
+    ]);
+    this.slaBenchmarks.push(...benchmarks);
+    this.signoffs.push(...signoffs);
+    this.slaSeq = this.slaBenchmarks.length + 1;
+    this.signoffSeq = this.signoffs.length + 1;
+  }
+
+  async getSystemProbes(): Promise<SystemProbesStatusDto> {
+    let databaseStatus: 'CONNECTED' | 'NOT_CONFIGURED' | 'DISCONNECTED' =
+      'NOT_CONFIGURED';
+    if (this.dataSource) {
+      try {
+        await this.dataSource.query('SELECT 1');
+        databaseStatus = 'CONNECTED';
+      } catch {
+        databaseStatus = 'DISCONNECTED';
+      }
+    }
+
     return {
       liveness: 'ALIVE',
-      readiness: 'READY',
+      readiness: databaseStatus === 'DISCONNECTED' ? 'DEGRADED' : 'READY',
+      databaseStatus,
       uptimeTargetPercent: 99.0,
       currentUptimeSeconds: Math.floor(process.uptime()),
       paymentGatewayMode: this.paymentsSpikeService.getPaymentMode(),
-      databaseMigrationsAligned: true,
+      databaseMigrationsAligned: databaseStatus !== 'DISCONNECTED',
       checkedAt: new Date().toISOString(),
     };
   }
@@ -90,6 +126,7 @@ export class ProductionReadinessService {
     };
 
     this.slaBenchmarks.push(item);
+    void this.recordStore?.append('SLA_BENCHMARK', item);
     return item;
   }
 
@@ -153,10 +190,10 @@ export class ProductionReadinessService {
     };
   }
 
-  signOffProductionReadiness(
+  async signOffProductionReadiness(
     user: JwtPayload,
     dto: CreateProductionReadinessSignoffDto,
-  ): ProductionReadinessSignoffDto {
+  ): Promise<ProductionReadinessSignoffDto> {
     if (user.role !== UserRole.SYSTEM_ADMIN) {
       throw new ForbiddenException(
         'Chỉ SYSTEM_ADMIN mới có thẩm quyền ký Chứng nhận Sẵn sàng Production (Production Readiness Sign-off).',
@@ -184,7 +221,7 @@ export class ProductionReadinessService {
     }
 
     const globalRecon =
-      this.financeEscrowService.getGlobalReconciliationSummary(user);
+      await this.financeEscrowService.getGlobalReconciliationSummary(user);
     if (!globalRecon.invariantHold) {
       throw new ConflictException({
         code: 'LEDGER_INVARIANT_VIOLATION',
@@ -209,6 +246,7 @@ export class ProductionReadinessService {
     };
 
     this.signoffs.push(signoff);
+    await this.recordStore?.append('READINESS_SIGNOFF', signoff);
     return signoff;
   }
 

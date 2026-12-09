@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface ProbesData {
   liveness: string;
@@ -28,7 +29,7 @@ export const ProductionReadinessChecklistPanel: React.FC = () => {
 
   const loadReadinessData = async () => {
     const probeRes = await fetch(
-      'http://localhost:3000/api/v1/system-admin/readiness/probes',
+      `${API_BASE}/system-admin/readiness/probes`,
     );
     if (probeRes.ok) {
       setProbes(await probeRes.json());
@@ -36,7 +37,7 @@ export const ProductionReadinessChecklistPanel: React.FC = () => {
 
     if (!accessToken) return;
     const slaRes = await fetch(
-      'http://localhost:3000/api/v1/system-admin/readiness/sla-benchmarks',
+      `${API_BASE}/system-admin/readiness/sla-benchmarks`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -56,7 +57,7 @@ export const ProductionReadinessChecklistPanel: React.FC = () => {
     setErrorMsg(null);
 
     const res = await fetch(
-      'http://localhost:3000/api/v1/system-admin/readiness/sign-off',
+      `${API_BASE}/system-admin/readiness/sign-off`,
       {
         method: 'POST',
         headers: {

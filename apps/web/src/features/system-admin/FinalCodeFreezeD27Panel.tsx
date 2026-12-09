@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface CodeFreezeInventoryDto {
   inventoryCode: string;
@@ -34,7 +35,7 @@ export function FinalCodeFreezeD27Panel() {
   const loadInventory = async () => {
     try {
       setError(null);
-      const res = await fetch('/api/v1/system-admin/code-freeze-d27/inventory', {
+      const res = await fetch(`${API_BASE}/system-admin/code-freeze-d27/inventory`, {
         headers,
       });
       if (res.ok) {
@@ -57,7 +58,7 @@ export function FinalCodeFreezeD27Panel() {
     try {
       setError(null);
       const res = await fetch(
-        '/api/v1/system-admin/code-freeze-d27/lock-manifest',
+        `${API_BASE}/system-admin/code-freeze-d27/lock-manifest`,
         {
           method: 'POST',
           headers,

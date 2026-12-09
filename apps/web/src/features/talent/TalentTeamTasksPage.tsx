@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 import { FileAttachmentsPanel } from '../files/FileAttachmentsPanel';
-
-const API_BASE = 'http://localhost:3000/api/v1';
 
 interface TeamView {
   id: string;

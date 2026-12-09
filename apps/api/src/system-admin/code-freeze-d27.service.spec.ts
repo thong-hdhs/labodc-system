@@ -23,7 +23,7 @@ describe('CodeFreezeD27Service (Day 27 Unit Tests)', () => {
 
   beforeEach(() => {
     mockFinanceEscrowService = {
-      getGlobalReconciliationSummary: jest.fn().mockReturnValue({
+      getGlobalReconciliationSummary: jest.fn().mockResolvedValue({
         ledgerTotals: {
           totalEscrowDeposited: 50000000,
           totalDisbursed702010: 50000000,
@@ -49,15 +49,15 @@ describe('CodeFreezeD27Service (Day 27 Unit Tests)', () => {
     );
   });
 
-  it('Unit-FREEZE-D27-01: Chặn đóng băng mã nguồn khi còn số dư ký quỹ treo hoặc LAB_ADMIN gọi khóa manifest', () => {
-    expect(() =>
+  it('Unit-FREEZE-D27-01: Chặn đóng băng mã nguồn khi còn số dư ký quỹ treo hoặc LAB_ADMIN gọi khóa manifest', async () => {
+    await expect(
       service.lockCodeFreezeManifest(labAdminUser, {
         releaseCandidateTag: 'v3.0.0-rc-d27',
         nextPhasePlan: 'Lab Admin cố khóa đóng băng mã nguồn D27',
       }),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
 
-    mockFinanceEscrowService.getGlobalReconciliationSummary.mockReturnValueOnce(
+    mockFinanceEscrowService.getGlobalReconciliationSummary.mockResolvedValueOnce(
       {
         ledgerTotals: {
           totalEscrowDeposited: 50000000,
@@ -69,14 +69,14 @@ describe('CodeFreezeD27Service (Day 27 Unit Tests)', () => {
       },
     );
 
-    expect(() =>
+    await expect(
       service.lockCodeFreezeManifest(sysAdminUser, {
         releaseCandidateTag: 'v3.0.0-rc-d27',
         nextPhasePlan: 'Kiểm thử chặn khi còn tiền ký quỹ chưa tất toán',
       }),
-    ).toThrow(ConflictException);
+    ).rejects.toThrow(ConflictException);
 
-    const manifest = service.lockCodeFreezeManifest(sysAdminUser, {
+    const manifest = await service.lockCodeFreezeManifest(sysAdminUser, {
       releaseCandidateTag: 'v3.0.0-rc-d27',
       nextPhasePlan:
         'Đóng băng 100% mã nguồn ở ngày D27 để tập trung kiểm thử tích hợp và triển khai thực tế.',

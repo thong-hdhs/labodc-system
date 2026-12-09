@@ -27,7 +27,7 @@ export interface HypercareDrDrillEntity {
 export interface HypercareOperationsStatusDto {
   windowCode: 'D23_POST_GOLIVE_HYPERCARE_WINDOW';
   liveness: 'ALIVE';
-  readiness: 'READY';
+  readiness: 'READY' | 'DEGRADED';
   uptimeTargetPercent: number;
   slaCompliancePercent: number;
   ledgerInvariantHold: boolean;

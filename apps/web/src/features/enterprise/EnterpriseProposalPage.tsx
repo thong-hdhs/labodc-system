@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ProjectStatus } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
+import { API_BASE } from '../../core/config/api';
 
 interface ProposalItem {
   id: string;
@@ -74,10 +75,10 @@ export const EnterpriseProposalPage: React.FC = () => {
   const loadData = async () => {
     if (!accessToken) return;
     const [propRes, crRes] = await Promise.all([
-      fetch('http://localhost:3000/api/v1/projects/proposals/me', {
+      fetch(`${API_BASE}/projects/proposals/me`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
-      fetch('http://localhost:3000/api/v1/projects/change-requests/me', {
+      fetch(`${API_BASE}/projects/change-requests/me`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
     ]);
@@ -136,8 +137,8 @@ export const EnterpriseProposalPage: React.FC = () => {
 
     try {
       const url = editingId
-        ? `http://localhost:3000/api/v1/projects/proposals/${editingId}`
-        : 'http://localhost:3000/api/v1/projects/proposals';
+        ? `${API_BASE}/projects/proposals/${editingId}`
+        : `${API_BASE}/projects/proposals`;
       const method = editingId ? 'PATCH' : 'POST';
 
       const res = await fetch(url, {
@@ -174,7 +175,7 @@ export const EnterpriseProposalPage: React.FC = () => {
     setLoading(true);
     try {
       const res = await fetch(
-        `http://localhost:3000/api/v1/projects/proposals/${id}/submit`,
+        `${API_BASE}/projects/proposals/${id}/submit`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -220,7 +221,7 @@ export const EnterpriseProposalPage: React.FC = () => {
             };
 
       const res = await fetch(
-        `http://localhost:3000/api/v1/projects/${selectedProjectId}/change-requests`,
+        `${API_BASE}/projects/${selectedProjectId}/change-requests`,
         {
           method: 'POST',
           headers: {
@@ -253,7 +254,7 @@ export const EnterpriseProposalPage: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
     const res = await fetch(
-      `http://localhost:3000/api/v1/projects/change-requests/${requestId}/withdraw`,
+      `${API_BASE}/projects/change-requests/${requestId}/withdraw`,
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}` },

@@ -12,7 +12,7 @@ export interface TalentProjectDiscoveryQuery {
 export class TalentDiscoveryService {
   constructor(private readonly projects: ProjectsService) {}
 
-  listProjects(query: TalentProjectDiscoveryQuery) {
+  async listProjects(query: TalentProjectDiscoveryQuery) {
     const page = this.parsePositiveInteger(query.page, 1, 'page');
     const pageSize = this.parsePositiveInteger(query.pageSize, 20, 'pageSize');
     if (pageSize > 50) {
@@ -21,13 +21,20 @@ export class TalentDiscoveryService {
 
     const keyword = this.normalizeFilter(query.keyword, 'keyword', 100);
     const skill = this.normalizeFilter(query.skill, 'skill', 80);
-    const eligibleProjects = this.projects
-      .listPublicPublishedProjects({ keyword, skill })
-      .filter(
-        (project) =>
-          this.projects.checkRecruitmentEligibility(project.id)
-            .isOpenForApplications,
-      );
+    const publicProjects = await this.projects.listPublicPublishedProjects({
+      keyword,
+      skill,
+    });
+    const eligibilityChecks = await Promise.all(
+      publicProjects.map(async (project) => ({
+        project,
+        eligible: (await this.projects.checkRecruitmentEligibility(project.id))
+          .isOpenForApplications,
+      })),
+    );
+    const eligibleProjects = eligibilityChecks
+      .filter((entry) => entry.eligible)
+      .map((entry) => entry.project);
 
     const totalItems = eligibleProjects.length;
     const totalPages = Math.ceil(totalItems / pageSize);
@@ -47,8 +54,8 @@ export class TalentDiscoveryService {
     };
   }
 
-  getProjectDetail(projectId: string) {
-    const eligibility = this.projects.checkRecruitmentEligibility(projectId);
+  async getProjectDetail(projectId: string) {
+    const eligibility = await this.projects.checkRecruitmentEligibility(projectId);
     if (!eligibility.isOpenForApplications) {
       throw new NotFoundException('Dự án không tồn tại hoặc hiện không nhận đơn.');
     }
