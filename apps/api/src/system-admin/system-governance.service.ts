@@ -275,19 +275,53 @@ export class SystemGovernanceService {
         'Chỉ SYSTEM_ADMIN hoặc LAB_ADMIN mới được tra cứu danh sách trạng thái tài khoản.',
       );
     }
-    if (!this.accountRepo) {
-      return Array.from(this.accountStates.values());
+    const governedRows: AccountGovernanceRecordDto[] = this.accountRepo
+      ? (await this.accountRepo.find({ order: { updatedAt: 'DESC' } })).map((row) => ({
+          id: row.userId,
+          userId: row.userId,
+          email: row.email,
+          role: row.role,
+          status: row.status,
+          lastReasonNote: row.lastReason ?? '',
+          updatedBy: row.updatedBy,
+          updatedAt: row.updatedAt.toISOString(),
+        }))
+      : Array.from(this.accountStates.values()).map((row) => ({
+          ...row,
+          id: row.id ?? row.userId,
+        }));
+
+    if (!this.authService) {
+      return governedRows;
     }
-    const rows = await this.accountRepo.find({ order: { updatedAt: 'DESC' } });
-    return rows.map((row) => ({
-      userId: row.userId,
-      email: row.email,
-      role: row.role,
-      status: row.status,
-      lastReasonNote: row.lastReason ?? '',
-      updatedBy: row.updatedBy,
-      updatedAt: row.updatedAt.toISOString(),
-    }));
+
+    const directoryUsers = await this.authService.listDirectoryUsers();
+    const byId = new Map<string, AccountGovernanceRecordDto>();
+
+    for (const dirUser of directoryUsers) {
+      byId.set(dirUser.id, {
+        id: dirUser.id,
+        userId: dirUser.id,
+        email: dirUser.email,
+        fullName: dirUser.fullName,
+        role: dirUser.role,
+        status: dirUser.status,
+        lastReasonNote: '',
+        updatedBy: 'system',
+        updatedAt: new Date(0).toISOString(),
+      });
+    }
+
+    for (const gov of governedRows) {
+      const existing = byId.get(gov.userId);
+      byId.set(gov.userId, {
+        ...gov,
+        id: gov.userId,
+        fullName: gov.fullName ?? existing?.fullName,
+      });
+    }
+
+    return Array.from(byId.values());
   }
 
   async listGovernanceAuditLogs(

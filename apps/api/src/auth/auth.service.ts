@@ -14,6 +14,7 @@ import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
 import {
   AuthTokensResponse,
+  AuthUserDto,
   JwtPayload,
   UserRole,
   UserStatus,
@@ -51,7 +52,6 @@ export interface RegisterUserInput {
 
 const SELF_REGISTERABLE_ROLES = new Set<UserRole>([
   UserRole.TALENT,
-  UserRole.TALENT_LEADER,
   UserRole.ENTERPRISE,
   UserRole.MENTOR,
 ]);
@@ -469,6 +469,26 @@ export class AuthService implements OnModuleInit {
       }));
     }
     return this.auditLogs;
+  }
+
+  async listDirectoryUsers(): Promise<AuthUserDto[]> {
+    if (this.userRepo) {
+      const rows = await this.userRepo.find({ order: { createdAt: 'ASC' } });
+      return rows.map((row) => ({
+        id: row.id,
+        email: row.email,
+        fullName: row.fullName,
+        role: row.role,
+        status: row.status,
+      }));
+    }
+    return Array.from(this.users.values()).map((u) => ({
+      id: u.id,
+      email: u.email,
+      fullName: u.fullName,
+      role: u.role,
+      status: u.status,
+    }));
   }
 
   private async issueTokensForUser(

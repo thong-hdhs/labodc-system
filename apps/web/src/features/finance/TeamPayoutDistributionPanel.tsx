@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
+
+export interface FinanceMilestoneOption {
+  id: string;
+  title: string;
+  amount: number;
+  status: string;
+}
 
 interface MemberAllocationItem {
   id: string;
@@ -25,7 +32,9 @@ interface ReceiptData {
 
 export const TeamPayoutDistributionPanel: React.FC<{
   defaultMilestoneId?: string;
-}> = ({ defaultMilestoneId = 'ms-0001' }) => {
+  milestones?: FinanceMilestoneOption[];
+  onRefreshLedger?: () => Promise<void>;
+}> = ({ defaultMilestoneId = '', milestones = [], onRefreshLedger }) => {
   const { accessToken } = useAuth();
   const [milestoneId, setMilestoneId] = useState(defaultMilestoneId);
   const [leaderPct, setLeaderPct] = useState(40);
@@ -34,9 +43,21 @@ export const TeamPayoutDistributionPanel: React.FC<{
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (defaultMilestoneId) {
+      setMilestoneId(defaultMilestoneId);
+    } else if (milestones.length > 0 && !milestoneId) {
+      const eligible =
+        milestones.find((m) => m.status === 'DISBURSED') || milestones[0];
+      setMilestoneId(eligible.id);
+    }
+  }, [defaultMilestoneId, milestones]);
 
   const loadReceipt = async (targetMsId = milestoneId) => {
     if (!accessToken || !targetMsId) return;
+    setErrorMsg(null);
     const res = await fetch(
       `${API_BASE}/payments/milestones/${targetMsId}/financial-receipt`,
       {
@@ -53,203 +74,288 @@ export const TeamPayoutDistributionPanel: React.FC<{
 
   const handleDistributePool = async (e: React.FormEvent) => {
     e.preventDefault();
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/distribute-team-pool`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          members: [
-            {
-              memberUserId: 'talent-leader-01',
-              memberName: 'Nguyễn Nhóm Trưởng',
-              memberRole: 'TALENT_LEADER',
-              contributionPercentage: Number(leaderPct),
-            },
-            {
-              memberUserId: 'talent-member-02',
-              memberName: 'Trần Thành Viên Backend',
-              memberRole: 'TALENT',
-              contributionPercentage: Number(member2Pct),
-            },
-            {
-              memberUserId: 'talent-member-03',
-              memberName: 'Lê Thành Viên Frontend',
-              memberRole: 'TALENT',
-              contributionPercentage: Number(member3Pct),
-            },
-          ],
-        }),
-      },
-    );
-
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(body.message || 'Phân bổ quỹ 70% thất bại.');
+    if (!milestoneId) {
+      setErrorMsg('Vui lòng chọn cột mốc đã nghiệm thu để phân bổ quỹ 70%.');
       return;
     }
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setBusy(true);
 
-    setStatusMsg(
-      `Đã phân bổ quỹ 70% (${body.teamPool70AmountVnd.toLocaleString('vi-VN')} VNĐ) cho 3 thành viên — Bất biến: ${body.invariantHold ? 'PASS' : 'FAIL'}!`,
-    );
-    await loadReceipt(milestoneId);
+    try {
+      const res = await fetch(
+        `${API_BASE}/payments/milestones/${milestoneId}/distribute-team-pool`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            members: [
+              {
+                memberUserId: 'talent-leader-01',
+                memberName: 'Trưởng nhóm Sinh viên',
+                memberRole: 'TALENT_LEADER',
+                contributionPercentage: Number(leaderPct),
+              },
+              {
+                memberUserId: 'talent-member-02',
+                memberName: 'Thành viên Backend',
+                memberRole: 'TALENT',
+                contributionPercentage: Number(member2Pct),
+              },
+              {
+                memberUserId: 'talent-member-03',
+                memberName: 'Thành viên Frontend',
+                memberRole: 'TALENT',
+                contributionPercentage: Number(member3Pct),
+              },
+            ],
+          }),
+        },
+      );
+
+      const body = await res.json();
+      if (!res.ok) {
+        throw new Error(body.message || 'Phân bổ quỹ 70% thất bại.');
+      }
+
+      setStatusMsg(
+        `Đã phân bổ quỹ 70% (${body.teamPool70AmountVnd.toLocaleString('vi-VN')} VNĐ) cho nhóm.`,
+      );
+      await loadReceipt(milestoneId);
+      if (onRefreshLedger) await onRefreshLedger();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Phân bổ quỹ thất bại.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleExecutePayouts = async () => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/execute-payouts`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          bankTransferRefPrefix: `BNK-D17-${milestoneId.toUpperCase()}`,
-        }),
-      },
-    );
-
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(body.message || 'Thực thi lệnh chi trả ngân hàng thất bại.');
+    if (!milestoneId) {
+      setErrorMsg('Vui lòng chọn cột mốc trước khi chi trả.');
       return;
     }
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setBusy(true);
 
-    setStatusMsg(
-      `Đã thực thi 3 lệnh chi trả ngân hàng (Tổng: ${body.totalPaidOutVnd.toLocaleString('vi-VN')} VNĐ)!`,
-    );
-    await loadReceipt(milestoneId);
+    try {
+      const res = await fetch(
+        `${API_BASE}/payments/milestones/${milestoneId}/execute-payouts`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            bankTransferRefPrefix: `BNK-${milestoneId.slice(0, 8).toUpperCase()}`,
+          }),
+        },
+      );
+
+      const body = await res.json();
+      if (!res.ok) {
+        throw new Error(body.message || 'Thực thi lệnh chi trả ngân hàng thất bại.');
+      }
+
+      setStatusMsg(
+        `Đã thực thi lệnh chi trả ngân hàng (Tổng: ${body.totalPaidOutVnd.toLocaleString('vi-VN')} VNĐ).`,
+      );
+      await loadReceipt(milestoneId);
+      if (onRefreshLedger) await onRefreshLedger();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Chi trả thất bại.');
+    } finally {
+      setBusy(false);
+    }
   };
 
+  const totalPct = Number(leaderPct) + Number(member2Pct) + Number(member3Pct);
+
   return (
-    <section
-      style={{
-        marginTop: 24,
-        padding: 16,
-        border: '1px solid #cbd5e1',
-        borderRadius: 8,
-        background: '#f8fafc',
-      }}
-    >
-      <h2>
-        Phân bổ quỹ 70% & chi trả cho thành viên
-      </h2>
+    <section className="section-card">
+      <div className="section-card-header">
+        <h2>Phân bổ quỹ 70% &amp; chi trả thành viên</h2>
+      </div>
 
       {statusMsg && (
-        <div style={{ padding: 10, background: '#dcfce7', color: '#166534', marginBottom: 12 }}>
+        <div className="alert alert-success" role="status">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div style={{ padding: 10, background: '#fee2e2', color: '#991b1b', marginBottom: 12 }}>
+        <div className="alert alert-error" role="alert">
           {errorMsg}
         </div>
       )}
 
       <form
         onSubmit={handleDistributePool}
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr 1fr 1fr auto',
-          gap: 10,
-          alignItems: 'end',
-          marginBottom: 16,
-        }}
+        style={{ border: 0, boxShadow: 'none', padding: 0 }}
       >
-        <label>
-          Mã Cột mốc (Milestone ID)
-          <input
-            type="text"
-            value={milestoneId}
-            onChange={(e) => setMilestoneId(e.target.value)}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <label>
-          % Nhóm trưởng (Leader)
-          <input
-            type="number"
-            value={leaderPct}
-            onChange={(e) => setLeaderPct(Number(e.target.value))}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <label>
-          % Thành viên 2
-          <input
-            type="number"
-            value={member2Pct}
-            onChange={(e) => setMember2Pct(Number(e.target.value))}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <label>
-          % Thành viên 3
-          <input
-            type="number"
-            value={member3Pct}
-            onChange={(e) => setMember3Pct(Number(e.target.value))}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="submit" style={{ padding: '8px 12px', fontWeight: 600 }}>
-            Chia Quỹ 70% Nhóm
+        <div className="form-grid">
+          <div className="form-field form-field-full">
+            <label htmlFor="payout-milestone">Chọn cột mốc đã nghiệm thu *</label>
+            {milestones.length > 0 ? (
+              <select
+                id="payout-milestone"
+                value={milestoneId}
+                onChange={(e) => setMilestoneId(e.target.value)}
+              >
+                <option value="">-- Chọn cột mốc --</option>
+                {milestones.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.title} — {m.amount.toLocaleString('vi-VN')} VNĐ ({m.status})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="payout-milestone"
+                type="text"
+                value={milestoneId}
+                onChange={(e) => setMilestoneId(e.target.value)}
+                placeholder="Chọn dự án có cột mốc hoặc nhập mã cột mốc"
+              />
+            )}
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="pct-leader">% Trưởng nhóm (Leader)</label>
+            <input
+              id="pct-leader"
+              type="number"
+              min={0}
+              max={100}
+              value={leaderPct}
+              onChange={(e) => setLeaderPct(Number(e.target.value))}
+            />
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="pct-m2">% Thành viên 2</label>
+            <input
+              id="pct-m2"
+              type="number"
+              min={0}
+              max={100}
+              value={member2Pct}
+              onChange={(e) => setMember2Pct(Number(e.target.value))}
+            />
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="pct-m3">% Thành viên 3</label>
+            <input
+              id="pct-m3"
+              type="number"
+              min={0}
+              max={100}
+              value={member3Pct}
+              onChange={(e) => setMember3Pct(Number(e.target.value))}
+            />
+          </div>
+
+          <div className="form-field">
+            <label>Tổng tỷ lệ phân bổ</label>
+            <div style={{ paddingTop: 10 }}>
+              <span
+                className={`status-badge ${totalPct === 100 ? 'badge-success' : 'badge-warning'}`}
+              >
+                <span className="tnum">{totalPct}% / 100%</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="action-bar">
+          <button type="submit" className="button-primary" disabled={busy || !milestoneId}>
+            Chia quỹ 70% cho nhóm
           </button>
-          <button type="button" onClick={handleExecutePayouts} style={{ padding: '8px 12px' }}>
-            Chi trả Ngân hàng
+          <button
+            type="button"
+            className="button-success"
+            disabled={busy || !milestoneId}
+            onClick={() => void handleExecutePayouts()}
+          >
+            Thực thi chi trả ngân hàng
+          </button>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={busy || !milestoneId}
+            onClick={() => void loadReceipt(milestoneId)}
+          >
+            Xem biên lai tài chính
           </button>
         </div>
       </form>
 
       {receipt && (
-        <div style={{ border: '1px solid #94a3b8', borderRadius: 6, padding: 14, background: '#fff' }}>
-          <h4>
-            Biên lai Tài chính #{receipt.receiptNumber} — {receipt.companyName} ({receipt.payoutExecutionStatus})
-          </h4>
-          <p style={{ margin: '4px 0', fontSize: 14 }}>
-            Dự án: [{receipt.projectCode}] {receipt.projectTitle} — Cột mốc: {receipt.milestoneTitle}{' '}
-            ({receipt.grossAmountVnd.toLocaleString('vi-VN')} VNĐ)
-          </p>
+        <div className="item-card item-card-subtle" style={{ marginTop: 20 }}>
+          <div className="item-card-head">
+            <div>
+              <h3 className="item-card-title">
+                Biên lai #{receipt.receiptNumber} — {receipt.companyName}
+              </h3>
+              <div className="item-card-meta">
+                <span>
+                  [{receipt.projectCode}] {receipt.projectTitle}
+                </span>
+                <span>Cột mốc: {receipt.milestoneTitle}</span>
+                <span className="tnum">
+                  Tổng giá trị: {receipt.grossAmountVnd.toLocaleString('vi-VN')} VNĐ
+                </span>
+              </div>
+            </div>
+            <span
+              className={`status-badge ${
+                receipt.payoutExecutionStatus === 'PAID_OUT_COMPLETED'
+                  ? 'badge-success'
+                  : 'badge-warning'
+              }`}
+            >
+              {receipt.payoutExecutionStatus === 'PAID_OUT_COMPLETED'
+                ? 'Đã chi trả hoàn tất'
+                : 'Chờ chuyển khoản'}
+            </span>
+          </div>
+
           {receipt.teamMemberAllocations.length > 0 && (
-            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8, fontSize: 13 }}>
-              <thead>
-                <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
-                  <th style={{ padding: 6, border: '1px solid #cbd5e1' }}>Thành viên</th>
-                  <th style={{ padding: 6, border: '1px solid #cbd5e1' }}>Vai trò</th>
-                  <th style={{ padding: 6, border: '1px solid #cbd5e1' }}>% Đóng góp</th>
-                  <th style={{ padding: 6, border: '1px solid #cbd5e1' }}>Thù lao nhận (VNĐ)</th>
-                  <th style={{ padding: 6, border: '1px solid #cbd5e1' }}>Phần dư cộng vào Leader</th>
-                </tr>
-              </thead>
-              <tbody>
-                {receipt.teamMemberAllocations.map((alloc) => (
-                  <tr key={alloc.id}>
-                    <td style={{ padding: 6, border: '1px solid #cbd5e1' }}>{alloc.memberName}</td>
-                    <td style={{ padding: 6, border: '1px solid #cbd5e1' }}>{alloc.memberRole}</td>
-                    <td style={{ padding: 6, border: '1px solid #cbd5e1' }}>
-                      {alloc.contributionPercentage}%
-                    </td>
-                    <td style={{ padding: 6, border: '1px solid #cbd5e1', fontWeight: 600 }}>
-                      {alloc.allocatedAmount.toLocaleString('vi-VN')} VNĐ
-                    </td>
-                    <td style={{ padding: 6, border: '1px solid #cbd5e1' }}>
-                      {alloc.remainderAbsorbed} VNĐ
-                    </td>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Thành viên</th>
+                    <th>Vai trò</th>
+                    <th>% Đóng góp</th>
+                    <th>Thù lao nhận (VNĐ)</th>
+                    <th>Phần dư cộng Leader</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {receipt.teamMemberAllocations.map((alloc) => (
+                    <tr key={alloc.id}>
+                      <td>
+                        <strong>{alloc.memberName}</strong>
+                      </td>
+                      <td>
+                        <span className="status-badge badge-neutral">{alloc.memberRole}</span>
+                      </td>
+                      <td className="tnum">{alloc.contributionPercentage}%</td>
+                      <td className="tnum">
+                        <strong>{alloc.allocatedAmount.toLocaleString('vi-VN')} VNĐ</strong>
+                      </td>
+                      <td className="tnum">{alloc.remainderAbsorbed.toLocaleString('vi-VN')} VNĐ</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}

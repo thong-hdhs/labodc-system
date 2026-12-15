@@ -26,9 +26,10 @@
 .mentor-interview-form,
 .mentor-candidate-profile {
   min-width: 0;
-  padding: 16px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-strong);
   overflow-wrap: anywhere;
 }
 
@@ -36,12 +37,12 @@
   display: grid;
   gap: 12px;
   margin: 16px 0;
-  background: #f8fafc;
+  background: #fbf9f3;
 }
 
 .mentor-candidate-profile {
   margin: 16px 0;
-  background: #f8fafc;
+  background: #fbf9f3;
 }
 
 .mentor-interview-form label {

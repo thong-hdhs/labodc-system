@@ -1,6 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { UserRole } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
+import { TeamPayoutDistributionPanel } from './TeamPayoutDistributionPanel';
+import { ProjectSettlementPanel } from './ProjectSettlementPanel';
+import { FinancialClosureAndTransparencyPanel } from './FinancialClosureAndTransparencyPanel';
+
+interface ProjectOption {
+  id: string;
+  code: string;
+  title: string;
+  status: string;
+}
 
 interface PayosOrderItem {
   id: string;
@@ -84,6 +96,22 @@ interface GlobalReconciliationSummary {
   invariantHold: boolean;
 }
 
+interface DisputeItem {
+  id: string;
+  code: string;
+  milestoneId: string;
+  raisedByRole: string;
+  reason: string;
+  evidenceUrl: string | null;
+  status:
+    | 'OPEN'
+    | 'RESOLVED_RELEASE_TO_TEAM'
+    | 'RESOLVED_REFUND_TO_ENTERPRISE'
+    | 'REJECTED';
+  resolutionNote: string | null;
+  createdAt: string;
+}
+
 const friendlyApiError = (message: string): string => {
   const normalized = message.replace(/^\d{3}:\s*/, '').trim();
   if (/internal server error/i.test(normalized)) {
@@ -95,16 +123,48 @@ const friendlyApiError = (message: string): string => {
   return normalized || 'Không thể xử lý yêu cầu lúc này. Vui lòng thử lại.';
 };
 
+const milestoneStatusBadge = (status: MilestoneItem['status']) => {
+  if (status === 'DISBURSED' || status === 'ACCEPTED') {
+    return { label: 'Đã giải ngân 70/20/10', cls: 'badge-success' };
+  }
+  if (status === 'ESCROW_PAID') return { label: 'Đã nạp ký quỹ', cls: 'badge-info' };
+  if (status === 'SUBMITTED') return { label: 'Đã nộp bàn giao', cls: 'badge-warning' };
+  if (status === 'REFUNDED') return { label: 'Đã hoàn trả', cls: 'badge-danger' };
+  return { label: 'Khởi tạo (PLANNED)', cls: 'badge-neutral' };
+};
+
 export const PayosSandboxSpikePage: React.FC = () => {
-  const { accessToken } = useAuth();
+  const { user, accessToken } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: 'ORDERS' | 'MILESTONES' | 'DISPUTES' | 'CLOSURE' =
+    tabParam === 'escrow'
+      ? 'MILESTONES'
+      : tabParam === 'settlement' || tabParam === 'payout' || tabParam === 'disputes'
+        ? 'DISPUTES'
+        : tabParam === 'closure'
+          ? 'CLOSURE'
+          : 'ORDERS';
+  const setActiveTab = (next: 'ORDERS' | 'MILESTONES' | 'DISPUTES' | 'CLOSURE') => {
+    setSearchParams({
+      tab:
+        next === 'MILESTONES'
+          ? 'escrow'
+          : next === 'DISPUTES'
+            ? 'settlement'
+            : next === 'CLOSURE'
+              ? 'closure'
+              : 'payos',
+    });
+  };
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [orders, setOrders] = useState<PayosOrderItem[]>([]);
-  const [projectId, setProjectId] = useState('proj-1');
+  const [projectId, setProjectId] = useState('');
   const [milestoneName, setMilestoneName] = useState('Đợt 1 - Khởi động dự án');
   const [amount, setAmount] = useState(20000000);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // State của Ngày D12 (Cột mốc Ký quỹ & Sổ cái 70/20/10)
   const [milestoneDesc, setMilestoneDesc] = useState(
     'Hoàn thành bàn giao gói sản phẩm và tài liệu nghiệm thu cột mốc.',
   );
@@ -112,18 +172,46 @@ export const PayosSandboxSpikePage: React.FC = () => {
     'https://github.com/thong-hdhs/labodc-system/releases/tag/v1.0',
   );
   const [deliverableNote, setDeliverableNote] = useState(
-    'Đã hoàn tất mã nguồn, tài liệu hướng dẫn và bộ kiểm thử E2E.',
+    'Đã hoàn tất mã nguồn, tài liệu hướng dẫn và kiểm thử.',
   );
-  const [ledgerData, setLedgerData] = useState<ProjectLedgerResponse | null>(
-    null,
+  const [revisionOrRefundNote, setRevisionOrRefundNote] = useState(
+    'Bổ sung tài liệu hướng dẫn hoặc hoàn trả ký quỹ do điều chỉnh kế hoạch.',
   );
 
-  // State mở rộng cho Ngày D13 (Yêu cầu sửa lại bàn giao, Hoàn trả ký quỹ & Đối soát toàn cục)
-  const [revisionOrRefundNote, setRevisionOrRefundNote] = useState(
-    'Bổ sung tài liệu hướng dẫn cài đặt hoặc hoàn trả ký quỹ do điều chỉnh kế hoạch.',
-  );
+  const [ledgerData, setLedgerData] = useState<ProjectLedgerResponse | null>(null);
   const [reconciliationSummary, setReconciliationSummary] =
     useState<GlobalReconciliationSummary | null>(null);
+
+  // State cho Tranh chấp tài chính (Disputes)
+  const [disputes, setDisputes] = useState<DisputeItem[]>([]);
+  const [disputeMilestoneId, setDisputeMilestoneId] = useState('');
+  const [disputeReason, setDisputeReason] = useState('');
+  const [disputeEvidenceUrl, setDisputeEvidenceUrl] = useState('');
+  const [resolutionNote, setResolutionNote] = useState(
+    'Lab đã rà soát bằng chứng bàn giao và ra quyết định phân xử cuối cùng.',
+  );
+
+  const loadProjects = async () => {
+    if (!accessToken || !user) return;
+    const url =
+      user.role === UserRole.ENTERPRISE
+        ? `${API_BASE}/projects/proposals/me`
+        : `${API_BASE}/lab-admin/proposals`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.ok) {
+      const list: ProjectOption[] = await res.json();
+      setProjects(list);
+      if (list.length > 0 && !projectId) {
+        setProjectId(list[0].id);
+      } else if (list.length === 0 && !projectId) {
+        setProjectId('proj-1');
+      }
+    } else if (!projectId) {
+      setProjectId('proj-1');
+    }
+  };
 
   const loadOrders = async () => {
     if (!accessToken) return;
@@ -137,64 +225,90 @@ export const PayosSandboxSpikePage: React.FC = () => {
 
   const loadProjectLedger = async (targetProjectId = projectId) => {
     if (!accessToken || !targetProjectId) return;
-    const res = await fetch(
-      `${API_BASE}/payments/projects/${targetProjectId}/ledger`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      },
-    );
+    const res = await fetch(`${API_BASE}/payments/projects/${targetProjectId}/ledger`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
     if (res.ok) {
-      setLedgerData(await res.json());
+      const data: ProjectLedgerResponse = await res.json();
+      setLedgerData(data);
+      if (data.milestones.length > 0 && !disputeMilestoneId) {
+        setDisputeMilestoneId(data.milestones[0].id);
+      }
+    } else {
+      setLedgerData(null);
+    }
+  };
+
+  const loadDisputes = async (targetProjectId = projectId) => {
+    if (!accessToken || !targetProjectId) return;
+    const res = await fetch(`${API_BASE}/payments/projects/${targetProjectId}/disputes`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.ok) {
+      setDisputes(await res.json());
+    } else {
+      setDisputes([]);
     }
   };
 
   const loadGlobalReconciliation = async () => {
     if (!accessToken) return;
-    const res = await fetch(
-      `${API_BASE}/payments/reconciliation/summary`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      },
-    );
+    const res = await fetch(`${API_BASE}/payments/reconciliation/summary`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
     if (res.ok) {
       setReconciliationSummary(await res.json());
     }
   };
 
   useEffect(() => {
-    loadOrders();
-    loadProjectLedger();
-    loadGlobalReconciliation();
+    void loadProjects();
+    void loadOrders();
+    void loadGlobalReconciliation();
   }, [accessToken]);
+
+  useEffect(() => {
+    if (accessToken && projectId) {
+      void loadProjectLedger(projectId);
+      void loadDisputes(projectId);
+    }
+  }, [accessToken, projectId]);
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg(null);
     setErrorMsg(null);
 
-    const res = await fetch(`${API_BASE}/payments/orders`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        projectId,
-        milestoneName,
-        amount: Number(amount),
-      }),
-    });
+    try {
+      const res = await fetch(`${API_BASE}/payments/orders`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          projectId,
+          milestoneName,
+          amount: Number(amount),
+        }),
+      });
 
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(body.message || 'Không thể tạo lệnh PayOS Sandbox.');
-      return;
+      const body = await res.json();
+      if (!res.ok) {
+        throw new Error(body.message || 'Không thể tạo lệnh thanh toán PayOS.');
+      }
+
+      setStatusMsg(
+        `Đã tạo lệnh PayOS #${body.orderCode} (${body.paymentMode}) trị giá ${Number(
+          amount,
+        ).toLocaleString('vi-VN')} VNĐ.`,
+      );
+      await loadOrders();
+    } catch (err) {
+      setErrorMsg(
+        friendlyApiError(err instanceof Error ? err.message : 'Lỗi kết nối.'),
+      );
     }
-
-    setStatusMsg(
-      `Đã tạo lệnh PayOS Sandbox #${body.orderCode} (Chế độ: ${body.paymentMode})!`,
-    );
-    await loadOrders();
   };
 
   const handleSimulateWebhook = async (orderCode: number) => {
@@ -215,19 +329,34 @@ export const PayosSandboxSpikePage: React.FC = () => {
 
     const body = await res.json();
     if (!res.ok) {
-      setErrorMsg(body.message || 'Gửi Webhook thất bại.');
+      setErrorMsg(friendlyApiError(body.message || 'Gửi Webhook thất bại.'));
       return;
     }
 
     setStatusMsg(
       body.idempotentReplay
-        ? `Webhook #${orderCode} đã được xử lý trước đó (Idempotent Replay = true, không cộng tiền trùng)!`
-        : `Webhook HMAC-SHA256 hợp lệ: Đơn #${orderCode} đã chuyển sang trạng thái ${body.orderStatus}!`,
+        ? `Đơn #${orderCode} đã thanh toán trước đó (chống ghi nhận trùng thành công).`
+        : `Xác nhận thanh toán thành công: Đơn #${orderCode} chuyển sang ${body.orderStatus}.`,
     );
     await loadOrders();
   };
 
-  // Các hàm xử lý nghiệp vụ Ngày D12 (Cột mốc Ký quỹ & Chia doanh thu 70/20/10)
+  const handleReturnCheck = async (orderCode: number) => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    const res = await fetch(`${API_BASE}/payments/orders/${orderCode}/return-check`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      setErrorMsg(friendlyApiError(body.message || 'Kiểm tra trạng thái đơn thất bại.'));
+      return;
+    }
+    setStatusMsg(
+      `Kiểm tra đơn #${orderCode}: Trạng thái hiện tại là ${body.status} (${body.message || 'Hợp lệ'}).`,
+    );
+  };
+
   const handleCreateMilestone = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg(null);
@@ -249,551 +378,828 @@ export const PayosSandboxSpikePage: React.FC = () => {
 
     const body = await res.json();
     if (!res.ok) {
-      setErrorMsg(body.message || 'Không thể tạo cột mốc ký quỹ.');
+      setErrorMsg(friendlyApiError(body.message || 'Không thể tạo cột mốc ký quỹ.'));
       return;
     }
 
-    setStatusMsg(`Đã khởi tạo cột mốc ký quỹ "${body.title}" (${body.id})!`);
+    setStatusMsg(`Đã khởi tạo cột mốc ký quỹ "${body.title}".`);
     await loadProjectLedger(projectId);
     await loadGlobalReconciliation();
+    setActiveTab('MILESTONES');
   };
 
-  const handleConfirmEscrow = async (milestoneId: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/confirm-escrow`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          note: 'Xác nhận nạp tiền ký quỹ cột mốc vào Sổ cái.',
-        }),
-      },
-    );
-
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(body.message || 'Xác nhận ký quỹ thất bại.');
-      return;
-    }
-
-    setStatusMsg(
-      `Đã xác nhận ký quỹ cột mốc ${milestoneId} (ESCROW_PAID) — Trạng thái dự án: ${body.projectStatus}!`,
-    );
-    await loadProjectLedger(projectId);
-    await loadGlobalReconciliation();
-  };
-
-  const handleSubmitDeliverable = async (milestoneId: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/submit-deliverable`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          deliverableUrl,
-          deliverableNote,
-        }),
-      },
-    );
-
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(body.message || 'Nộp sản phẩm bàn giao thất bại.');
-      return;
-    }
-
-    setStatusMsg(`Đã nộp bàn giao cho cột mốc ${milestoneId} (SUBMITTED)!`);
-    await loadProjectLedger(projectId);
-    await loadGlobalReconciliation();
-  };
-
-  const handleAcceptAndSplit = async (
+  const handleMilestoneAction = async (
     milestoneId: string,
-    markProjectCompleted: boolean,
+    endpoint: string,
+    payload: Record<string, unknown>,
+    successText: string,
   ) => {
     setStatusMsg(null);
     setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/accept-and-split`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          reviewNote: 'Nghiệm thu đạt yêu cầu và giải ngân tự động 70/20/10.',
-          markProjectCompleted,
-        }),
+    const res = await fetch(`${API_BASE}/payments/milestones/${milestoneId}/${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
       },
-    );
-
+      body: JSON.stringify(payload),
+    });
     const body = await res.json();
     if (!res.ok) {
-      setErrorMsg(body.message || 'Nghiệm thu và giải ngân thất bại.');
+      setErrorMsg(friendlyApiError(body.message || 'Thao tác thất bại.'));
       return;
     }
-
-    setStatusMsg(
-      `Đã nghiệm thu & chia doanh thu 70/20/10 cho cột mốc ${milestoneId} (70% SV: ${body.splitBreakdown.teamAmount70.toLocaleString('vi-VN')} VNĐ | 20% Mentor: ${body.splitBreakdown.mentorAmount20.toLocaleString('vi-VN')} VNĐ | 10% Lab: ${body.splitBreakdown.labAmount10.toLocaleString('vi-VN')} VNĐ) — Dự án: ${body.projectStatus}!`,
-    );
+    setStatusMsg(successText);
     await loadProjectLedger(projectId);
     await loadGlobalReconciliation();
   };
 
-  // Các hàm xử lý nghiệp vụ Ngày D13 (Đồng bộ Webhook vào Sổ cái, Yêu cầu sửa bàn giao & Hoàn trả ký quỹ)
-  const handleSyncPayosWebhookToMilestone = async (milestoneId: string) => {
+  const handleRaiseDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projectId || !disputeMilestoneId) return;
     setStatusMsg(null);
     setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/sync-payos-webhook`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ reference: 'FT-WEBHOOK-D13' }),
+    const res = await fetch(`${API_BASE}/payments/disputes`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
       },
-    );
-
+      body: JSON.stringify({
+        projectId,
+        milestoneId: disputeMilestoneId,
+        reason: disputeReason,
+        evidenceUrl: disputeEvidenceUrl.trim() || undefined,
+      }),
+    });
     const body = await res.json();
     if (!res.ok) {
-      setErrorMsg(body.message || 'Đồng bộ PayOS Webhook thất bại.');
+      setErrorMsg(friendlyApiError(body.message || 'Gửi yêu cầu tranh chấp thất bại.'));
       return;
     }
-
-    setStatusMsg(
-      body.idempotentReplay
-        ? `Đối soát PayOS Webhook cho cột mốc ${milestoneId}: Idempotent Replay = true (Không cộng tiền trùng vào Sổ cái)!`
-        : `Đã đối soát tự động PayOS Webhook HMAC cho cột mốc ${milestoneId} -> ESCROW_PAID!`,
-    );
-    await loadProjectLedger(projectId);
-    await loadGlobalReconciliation();
+    setStatusMsg(`Đã tạo hồ sơ tranh chấp ${body.code} chờ Lab phân xử.`);
+    setDisputeReason('');
+    setDisputeEvidenceUrl('');
+    await loadDisputes(projectId);
   };
 
-  const handleRequestRevision = async (milestoneId: string) => {
+  const handleResolveDispute = async (
+    disputeId: string,
+    decision:
+      | 'RESOLVED_RELEASE_TO_TEAM'
+      | 'RESOLVED_REFUND_TO_ENTERPRISE'
+      | 'REJECTED',
+  ) => {
     setStatusMsg(null);
     setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/request-revision`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ revisionNote: revisionOrRefundNote }),
+    const res = await fetch(`${API_BASE}/payments/disputes/${disputeId}/resolve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
       },
-    );
-
+      body: JSON.stringify({
+        decision,
+        resolutionNote: resolutionNote.trim() || 'Lab Admin đã ra quyết định xử lý tranh chấp.',
+      }),
+    });
     const body = await res.json();
     if (!res.ok) {
-      setErrorMsg(body.message || 'Yêu cầu chỉnh sửa bàn giao thất bại.');
+      setErrorMsg(friendlyApiError(body.message || 'Không thể xử lý tranh chấp.'));
       return;
     }
-
-    setStatusMsg(
-      `Đã yêu cầu sửa lại bàn giao cột mốc ${milestoneId} (Lần ${body.revisionCount}) — Trạng thái quay về ESCROW_PAID để nộp lại!`,
-    );
+    setStatusMsg(`Đã phân xử tranh chấp ${body.code} với quyết định: ${body.status}.`);
+    await loadDisputes(projectId);
     await loadProjectLedger(projectId);
     await loadGlobalReconciliation();
   };
 
-  const handleRefundEscrow = async (milestoneId: string) => {
-    setStatusMsg(null);
-    setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/milestones/${milestoneId}/refund-escrow`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ refundReason: revisionOrRefundNote }),
-      },
-    );
-
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(body.message || 'Hoàn trả ký quỹ thất bại.');
-      return;
-    }
-
-    setStatusMsg(
-      `Đã hoàn trả 100% ký quỹ cột mốc ${milestoneId} (REFUNDED) — Số dư ký quỹ còn lại: ${body.escrowBalanceAfterRefund.toLocaleString('vi-VN')} VNĐ!`,
-    );
-    await loadProjectLedger(projectId);
-    await loadGlobalReconciliation();
-  };
+  const isAdmin =
+    user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN;
+  const milestones = ledgerData?.milestones ?? [];
 
   return (
-    <div className="finance-page">
+    <main className="page-stack">
       <header className="page-header">
-        <div><p className="eyebrow">Thanh toán ký quỹ</p><h1>Thanh toán PayOS Sandbox</h1></div>
+        <div>
+          <p className="eyebrow">Tài chính &amp; Ký quỹ Escrow</p>
+          <h1>Quản lý thanh toán &amp; giải ngân</h1>
+        </div>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              void loadOrders();
+              void loadProjectLedger(projectId);
+              void loadGlobalReconciliation();
+              void loadDisputes(projectId);
+            }}
+          >
+            Làm mới dữ liệu
+          </button>
+        </div>
       </header>
 
+      <section className="item-card item-card-subtle">
+        <div className="inline-control-row">
+          <div className="form-field">
+            <label htmlFor="finance-project-select">Chọn dự án làm việc</label>
+            {projects.length > 0 ? (
+              <select
+                id="finance-project-select"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} — {p.title} ({p.status})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="field-helper">Chưa có dự án nào khả dụng.</p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {ledgerData && (
+        <div className="dash-kpi-grid">
+          <div className="dash-kpi-card accent-blue">
+            <span className="dash-kpi-label">Tổng nạp ký quỹ dự án</span>
+            <strong className="dash-kpi-value">
+              {ledgerData.escrowSummary.totalEscrowDeposited.toLocaleString('vi-VN')} đ
+            </strong>
+            <span className="dash-kpi-sub">Dự án: {ledgerData.projectCode}</span>
+          </div>
+          <div className="dash-kpi-card accent-green">
+            <span className="dash-kpi-label">Đã giải ngân 70/20/10</span>
+            <strong className="dash-kpi-value">
+              {ledgerData.escrowSummary.totalDisbursed.toLocaleString('vi-VN')} đ
+            </strong>
+            <span className="dash-kpi-sub">Số cột mốc: {milestones.length}</span>
+          </div>
+          <div className="dash-kpi-card accent-coral">
+            <span className="dash-kpi-label">Số dư đang tạm giữ</span>
+            <strong className="dash-kpi-value">
+              {ledgerData.escrowSummary.escrowBalance.toLocaleString('vi-VN')} đ
+            </strong>
+            <span className="dash-kpi-sub">Trạng thái: {ledgerData.projectStatus}</span>
+          </div>
+          {reconciliationSummary && (
+            <div className="dash-kpi-card accent-warn">
+              <span className="dash-kpi-label">Đối soát toàn hệ thống</span>
+              <strong className="dash-kpi-value">
+                {reconciliationSummary.invariantHold ? 'Cân bằng 100%' : 'Cần kiểm tra'}
+              </strong>
+              <span className="dash-kpi-sub">
+                Quỹ Lab 10%: {reconciliationSummary.ledgerTotals.totalLab10.toLocaleString('vi-VN')} đ
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {statusMsg && (
-        <div style={{ padding: 10, background: '#dcfce7', color: '#166534', marginBottom: 12 }}>
+        <div className="alert alert-success" role="status">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="alert alert-error" role="alert"><strong>{friendlyApiError(errorMsg)}</strong></div>
+        <div className="alert alert-error" role="alert">
+          {errorMsg}
+        </div>
       )}
 
-      <form className="section-card form-card" onSubmit={handleCreateOrder}>
-        <div className="section-card-header"><h2>Tạo lệnh thanh toán</h2></div>
-        <div className="form-grid">
-        <label className="form-field">
-          Mã dự án
-          <input
-            type="text"
-            required
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-        <label className="form-field">
-          Tên cột mốc
-          <input
-            type="text"
-            required
-            value={milestoneName}
-            onChange={(e) => setMilestoneName(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-        <label className="form-field">
-          Số tiền
-          <input
-            type="number"
-            min={10000}
-            step={500000}
-            required
-            value={amount}
-            onChange={(e) => setAmount(Number(e.target.value))}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-        </div>
-        <div className="action-bar"><button className="button-primary" type="submit">Tạo lệnh PayOS Sandbox</button></div>
-      </form>
-
-      <h3>Danh sách Đơn hàng PayOS Sandbox ({orders.length})</h3>
-      {orders.map((ord) => (
-        <div
-          key={ord.id}
-          style={{
-            border: '1px solid #e2e8f0',
-            borderRadius: 8,
-            padding: 16,
-            marginBottom: 12,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <strong>
-              Order #{ord.orderCode} — Dự án: {ord.projectId} ({ord.milestoneName})
-            </strong>
-            <span>
-              Chế độ: <strong>{ord.paymentMode}</strong> | Trạng thái:{' '}
-              <strong>{ord.status}</strong>
-            </span>
-          </div>
-          <p style={{ margin: '6px 0', fontSize: 14 }}>
-            Số tiền: <strong>{ord.amount.toLocaleString('vi-VN')} VNĐ</strong> | Checkout URL:{' '}
-            <a href={ord.checkoutUrl} target="_blank" rel="noreferrer">
-              {ord.checkoutUrl}
-            </a>
-          </p>
-          <p style={{ margin: '4px 0', fontSize: 12, color: '#475569' }}>
-            HMAC-SHA256 Signature: {ord.signature}
-          </p>
-          <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-            <button
-              onClick={() => handleSimulateWebhook(ord.orderCode)}
-              style={{ padding: '6px 12px', fontWeight: 600 }}
-            >
-              Mô phỏng PayOS bắn Webhook HMAC (Test PAID & Idempotency)
-            </button>
-          </div>
-        </div>
-      ))}
-
-      <hr style={{ margin: '32px 0', borderColor: '#cbd5e1' }} />
-
-      <h2>Quản lý cột mốc ký quỹ & sổ cái 70/20/10</h2>
-
-      <form
-        onSubmit={handleCreateMilestone}
-        className="section-card form-card"
-      >
-        <div className="section-card-header"><h3>Thông tin bàn giao</h3></div>
-        <div className="form-grid">
-          <label className="form-field">
-            Tiêu chí nghiệm thu
-            <input
-              type="text"
-              required
-              value={milestoneDesc}
-              onChange={(e) => setMilestoneDesc(e.target.value)}
-              style={{ width: '100%', boxSizing: 'border-box', height: 44, minHeight: 44, marginTop: 0 }}
-            />
-          </label>
-          <label className="form-field">
-            URL gói bàn giao
-            <input
-              type="text"
-              value={deliverableUrl}
-              onChange={(e) => setDeliverableUrl(e.target.value)}
-              style={{ width: '100%', boxSizing: 'border-box', height: 44, minHeight: 44, marginTop: 0 }}
-            />
-            <span className="field-helper">Dùng khi nộp sản phẩm bàn giao</span>
-          </label>
-          <label className="form-field form-field-full">
-            Ghi chú bàn giao sản phẩm
-            <input
-              type="text"
-              value={deliverableNote}
-              onChange={(e) => setDeliverableNote(e.target.value)}
-            />
-          </label>
-          <label className="form-field form-field-full">
-            Ghi chú yêu cầu sửa hoặc hoàn trả
-            <input
-              type="text"
-              value={revisionOrRefundNote}
-              onChange={(e) => setRevisionOrRefundNote(e.target.value)}
-            />
-            <span className="field-helper">Tối thiểu 10 ký tự</span>
-          </label>
-        </div>
-        <div className="action-bar">
-            <button className="button-primary" type="submit">Tạo cột mốc ký quỹ</button>
-            <button
-              type="button"
-              onClick={() => {
-                loadProjectLedger(projectId);
-                loadGlobalReconciliation();
-              }}
-              className="button-secondary"
-            >
-              Tải sổ cái dự án
-            </button>
-        </div>
-      </form>
-
-      {ledgerData && (
-        <div style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-            <strong>
-              Dự án: [{ledgerData.projectCode}] ({ledgerData.projectId}) — Trạng thái:{' '}
-              {ledgerData.projectStatus}
-            </strong>
-            <span>
-              Đã ký quỹ:{' '}
-              <strong>
-                {ledgerData.escrowSummary.totalEscrowDeposited.toLocaleString('vi-VN')} VNĐ
-              </strong>{' '}
-              | Đã giải ngân/hoàn trả:{' '}
-              <strong>
-                {ledgerData.escrowSummary.totalDisbursed.toLocaleString('vi-VN')} VNĐ
-              </strong>{' '}
-              | Số dư Ký quỹ:{' '}
-              <strong>
-                {ledgerData.escrowSummary.escrowBalance.toLocaleString('vi-VN')} VNĐ
-              </strong>
-            </span>
-          </div>
-
-          <h4>Danh sách Cột mốc Nghiệm thu ({ledgerData.milestones.length})</h4>
-          {ledgerData.milestones.map((ms) => (
-            <div
-              key={ms.id}
-              style={{
-                border: '1px solid #e2e8f0',
-                borderRadius: 6,
-                padding: 12,
-                marginBottom: 10,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <strong>
-                  [{ms.id}] {ms.title} — {ms.amount.toLocaleString('vi-VN')} VNĐ
-                </strong>
-                <span>
-                  Trạng thái cột mốc: <strong>{ms.status}</strong>
-                  {ms.revisionCount ? ` (Đã sửa ${ms.revisionCount} lần)` : ''}
-                </span>
+      {activeTab === 'ORDERS' && (
+        <>
+          <div className="card-grid-2">
+            <form onSubmit={handleCreateOrder} className="section-card">
+              <div className="section-card-header">
+                <h2>Tạo lệnh thanh toán PayOS</h2>
               </div>
-              <p style={{ margin: '4px 0', fontSize: 14 }}>{ms.description}</p>
-              {ms.deliverableUrl && (
-                <p style={{ margin: '4px 0', fontSize: 13, color: '#0369a1' }}>
-                  Bàn giao: {ms.deliverableUrl} ({ms.deliverableNote})
-                </p>
-              )}
-              {ms.lastRevisionNote && (
-                <p style={{ margin: '4px 0', fontSize: 13, color: '#b45309' }}>
-                  Yêu cầu chỉnh sửa gần nhất: {ms.lastRevisionNote}
-                </p>
-              )}
-              {ms.refundReason && (
-                <p style={{ margin: '4px 0', fontSize: 13, color: '#991b1b' }}>
-                  Lý do hoàn trả ký quỹ: {ms.refundReason}
-                </p>
-              )}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                {ms.status === 'PLANNED' && (
-                  <>
-                    <button
-                      onClick={() => handleConfirmEscrow(ms.id)}
-                      style={{ padding: '6px 12px', fontWeight: 600 }}
-                    >
-                      1a. Xác nhận Ký quỹ & Kích hoạt IN_PROGRESS
-                    </button>
-                    <button
-                      onClick={() => handleSyncPayosWebhookToMilestone(ms.id)}
-                      style={{ padding: '6px 12px' }}
-                    >
-                      1b. Đồng bộ tự động từ PayOS Webhook (D13)
-                    </button>
-                  </>
-                )}
-                {ms.status === 'ESCROW_PAID' && (
-                  <>
-                    <button
-                      onClick={() => handleSubmitDeliverable(ms.id)}
-                      style={{ padding: '6px 12px', fontWeight: 600 }}
-                    >
-                      2. Nộp Bàn giao Cột mốc (SUBMITTED)
-                    </button>
-                    <button
-                      onClick={() => handleRefundEscrow(ms.id)}
-                      style={{ padding: '6px 12px', color: '#991b1b' }}
-                    >
-                      Hoàn trả Ký quỹ (ESCROW_REFUND - D13)
-                    </button>
-                  </>
-                )}
-                {ms.status === 'SUBMITTED' && (
-                  <>
-                    <button
-                      onClick={() => handleAcceptAndSplit(ms.id, false)}
-                      style={{ padding: '6px 12px', fontWeight: 600 }}
-                    >
-                      3a. Nghiệm thu & Chia 70/20/10
-                    </button>
-                    <button
-                      onClick={() => handleAcceptAndSplit(ms.id, true)}
-                      style={{ padding: '6px 12px', fontWeight: 600 }}
-                    >
-                      3b. Nghiệm thu, Chia 70/20/10 & Đóng dự án (COMPLETED)
-                    </button>
-                    <button
-                      onClick={() => handleRequestRevision(ms.id)}
-                      style={{ padding: '6px 12px' }}
-                    >
-                      3c. Yêu cầu Sửa lại Bàn giao (D13)
-                    </button>
-                    <button
-                      onClick={() => handleRefundEscrow(ms.id)}
-                      style={{ padding: '6px 12px', color: '#991b1b' }}
-                    >
-                      3d. Hoàn trả Ký quỹ (D13)
-                    </button>
-                  </>
-                )}
+              <div className="form-grid">
+                <div className="form-field form-field-full">
+                  <label htmlFor="ord-ms-name">Tên đợt thanh toán / Cột mốc *</label>
+                  <input
+                    id="ord-ms-name"
+                    type="text"
+                    required
+                    value={milestoneName}
+                    onChange={(e) => setMilestoneName(e.target.value)}
+                  />
+                </div>
+                <div className="form-field form-field-full">
+                  <label htmlFor="ord-amount">Số tiền (VNĐ) *</label>
+                  <input
+                    id="ord-amount"
+                    type="number"
+                    required
+                    min={10000}
+                    step={10000}
+                    value={amount}
+                    onChange={(e) => setAmount(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+              <div className="action-bar">
+                <button type="submit" className="button button-primary">
+                  Tạo mã thanh toán PayOS
+                </button>
+              </div>
+            </form>
+
+            <form onSubmit={handleCreateMilestone} className="section-card">
+              <div className="section-card-header">
+                <h2>Khởi tạo cột mốc ký quỹ Escrow</h2>
+              </div>
+              <div className="form-grid">
+                <div className="form-field form-field-full">
+                  <label htmlFor="ms-title">Tên cột mốc *</label>
+                  <input
+                    id="ms-title"
+                    type="text"
+                    required
+                    value={milestoneName}
+                    onChange={(e) => setMilestoneName(e.target.value)}
+                  />
+                </div>
+                <div className="form-field form-field-full">
+                  <label htmlFor="ms-desc">Mô tả hạng mục nghiệm thu *</label>
+                  <input
+                    id="ms-desc"
+                    type="text"
+                    required
+                    value={milestoneDesc}
+                    onChange={(e) => setMilestoneDesc(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="action-bar">
+                <button type="submit" className="button-success">
+                  Tạo cột mốc ký quỹ ({Number(amount).toLocaleString('vi-VN')} VNĐ)
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <section className="section-card">
+            <div className="section-card-header">
+              <h2>Danh sách đơn thanh toán PayOS ({orders.length})</h2>
+            </div>
+
+            {orders.length === 0 ? (
+              <div className="compact-empty">Chưa có đơn thanh toán PayOS nào.</div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã đơn</th>
+                      <th>Nội dung</th>
+                      <th>Số tiền</th>
+                      <th>Chế độ</th>
+                      <th>Trạng thái</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orders.map((ord) => (
+                      <tr key={ord.id}>
+                        <td className="mono-code">#{ord.orderCode}</td>
+                        <td>
+                          <strong>{ord.milestoneName}</strong>
+                        </td>
+                        <td className="tnum">{ord.amount.toLocaleString('vi-VN')} VNĐ</td>
+                        <td>{ord.paymentMode}</td>
+                        <td>
+                          <span
+                            className={`status-badge ${
+                              ord.status === 'PAID'
+                                ? 'badge-success'
+                                : ord.status === 'PENDING_PAYMENT'
+                                  ? 'badge-warning'
+                                  : 'badge-danger'
+                            }`}
+                          >
+                            {ord.status}
+                          </span>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 8 }}>
+                            {ord.status !== 'PAID' && (
+                              <button
+                                type="button"
+                                className="button button-success button-sm"
+                                onClick={() => void handleSimulateWebhook(ord.orderCode)}
+                              >
+                                Xác nhận thanh toán
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="button button-outline button-sm"
+                              onClick={() => void handleReturnCheck(ord.orderCode)}
+                            >
+                              Kiểm tra đơn
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {activeTab === 'MILESTONES' && (
+        <>
+          <section className="section-card">
+            <div className="section-card-header">
+              <h2>Quản lý cột mốc ký quỹ &amp; nghiệm thu</h2>
+            </div>
+
+            <div className="form-grid" style={{ marginBottom: 20 }}>
+              <div className="form-field">
+                <label htmlFor="deliv-url">Đường dẫn sản phẩm bàn giao (URL)</label>
+                <input
+                  id="deliv-url"
+                  type="url"
+                  value={deliverableUrl}
+                  onChange={(e) => setDeliverableUrl(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="deliv-note">Ghi chú bàn giao</label>
+                <input
+                  id="deliv-note"
+                  type="text"
+                  value={deliverableNote}
+                  onChange={(e) => setDeliverableNote(e.target.value)}
+                />
+              </div>
+              <div className="form-field form-field-full">
+                <label htmlFor="rev-refund-note">
+                  Lý do yêu cầu sửa lại bàn giao hoặc hoàn trả ký quỹ
+                </label>
+                <input
+                  id="rev-refund-note"
+                  type="text"
+                  value={revisionOrRefundNote}
+                  onChange={(e) => setRevisionOrRefundNote(e.target.value)}
+                />
               </div>
             </div>
-          ))}
 
-          <h4>Sổ cái Tài chính Bất biến ({ledgerData.ledgerEntries.length} bút toán)</h4>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-            <thead>
-              <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
-                <th style={{ padding: 8, border: '1px solid #cbd5e1' }}>Mã Bút toán</th>
-                <th style={{ padding: 8, border: '1px solid #cbd5e1' }}>Loại</th>
-                <th style={{ padding: 8, border: '1px solid #cbd5e1' }}>Chiều</th>
-                <th style={{ padding: 8, border: '1px solid #cbd5e1' }}>Thụ hưởng</th>
-                <th style={{ padding: 8, border: '1px solid #cbd5e1' }}>Số tiền (VNĐ)</th>
-                <th style={{ padding: 8, border: '1px solid #cbd5e1' }}>Diễn giải</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ledgerData.ledgerEntries.map((entry) => (
-                <tr key={entry.id}>
-                  <td style={{ padding: 8, border: '1px solid #cbd5e1' }}>{entry.id}</td>
-                  <td style={{ padding: 8, border: '1px solid #cbd5e1' }}>{entry.entryType}</td>
-                  <td style={{ padding: 8, border: '1px solid #cbd5e1' }}>{entry.direction}</td>
-                  <td style={{ padding: 8, border: '1px solid #cbd5e1' }}>
-                    {entry.beneficiaryRole}
-                  </td>
-                  <td style={{ padding: 8, border: '1px solid #cbd5e1', fontWeight: 600 }}>
-                    {entry.amount.toLocaleString('vi-VN')}
-                  </td>
-                  <td style={{ padding: 8, border: '1px solid #cbd5e1' }}>{entry.description}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            {milestones.length === 0 ? (
+              <div className="compact-empty">
+                Dự án chưa có cột mốc ký quỹ nào. Vui lòng khởi tạo cột mốc ở mục Thanh toán PayOS.
+              </div>
+            ) : (
+              <div className="item-list">
+                {milestones.map((ms) => {
+                  const badge = milestoneStatusBadge(ms.status);
+                  return (
+                    <article key={ms.id} className="item-card item-card-subtle">
+                      <div className="item-card-head">
+                        <div>
+                          <h3 className="item-card-title">{ms.title}</h3>
+                          <div className="item-card-meta">
+                            <span className="tnum">
+                              Giá trị: <strong>{ms.amount.toLocaleString('vi-VN')} VNĐ</strong>
+                            </span>
+                            <span className="mono-code">Order #{ms.orderCode}</span>
+                            {typeof ms.revisionCount === 'number' && ms.revisionCount > 0 && (
+                              <span>Số lần sửa: {ms.revisionCount}</span>
+                            )}
+                          </div>
+                        </div>
+                        <span className={`status-badge ${badge.cls}`}>{badge.label}</span>
+                      </div>
+
+                      <p style={{ margin: 0 }}>{ms.description}</p>
+                      {ms.deliverableUrl && (
+                        <p style={{ margin: 0, fontSize: 13 }}>
+                          Sản phẩm bàn giao:{' '}
+                          <a href={ms.deliverableUrl} target="_blank" rel="noreferrer">
+                            {ms.deliverableUrl}
+                          </a>
+                        </p>
+                      )}
+                      {ms.lastRevisionNote && (
+                        <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                          <strong>Yêu cầu chỉnh sửa:</strong> {ms.lastRevisionNote}
+                        </div>
+                      )}
+                      {ms.refundReason && (
+                        <div className="alert alert-danger alert-error" style={{ marginBottom: 0 }}>
+                          <strong>Lý do hoàn trả:</strong> {ms.refundReason}
+                        </div>
+                      )}
+
+                      <div className="action-bar" style={{ marginTop: 4 }}>
+                        {ms.status === 'PLANNED' && (
+                          <>
+                            <button
+                              type="button"
+                              className="button-primary button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'confirm-escrow',
+                                  { note: 'Xác nhận nạp tiền ký quỹ cột mốc vào Sổ cái.' },
+                                  `Đã xác nhận ký quỹ cột mốc "${ms.title}".`,
+                                )
+                              }
+                            >
+                              Xác nhận nạp ký quỹ
+                            </button>
+                            <button
+                              type="button"
+                              className="button-secondary button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'sync-payos-webhook',
+                                  { reference: 'FT-WEBHOOK-SYNC' },
+                                  `Đã đối soát Webhook PayOS cho cột mốc "${ms.title}".`,
+                                )
+                              }
+                            >
+                              Đối soát Webhook PayOS
+                            </button>
+                          </>
+                        )}
+
+                        {ms.status === 'ESCROW_PAID' && (
+                          <>
+                            <button
+                              type="button"
+                              className="button-primary button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'submit-deliverable',
+                                  { deliverableUrl, deliverableNote },
+                                  `Đã nộp sản phẩm bàn giao cho cột mốc "${ms.title}".`,
+                                )
+                              }
+                            >
+                              Nộp bàn giao cột mốc
+                            </button>
+                            <button
+                              type="button"
+                              className="button-danger button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'refund-escrow',
+                                  { refundReason: revisionOrRefundNote },
+                                  `Đã hoàn trả 100% ký quỹ cột mốc "${ms.title}".`,
+                                )
+                              }
+                            >
+                              Hoàn trả ký quỹ 100%
+                            </button>
+                          </>
+                        )}
+
+                        {ms.status === 'SUBMITTED' && (
+                          <>
+                            <button
+                              type="button"
+                              className="button-success button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'accept-and-split',
+                                  {
+                                    reviewNote:
+                                      'Nghiệm thu đạt yêu cầu và giải ngân tự động 70/20/10.',
+                                    markProjectCompleted: false,
+                                  },
+                                  `Đã nghiệm thu & chia tự động 70/20/10 cho cột mốc "${ms.title}".`,
+                                )
+                              }
+                            >
+                              Nghiệm thu &amp; Chia 70/20/10
+                            </button>
+                            <button
+                              type="button"
+                              className="button-primary button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'accept-and-split',
+                                  {
+                                    reviewNote:
+                                      'Nghiệm thu đợt cuối & hoàn tất toàn bộ dự án.',
+                                    markProjectCompleted: true,
+                                  },
+                                  `Đã nghiệm thu, chia 70/20/10 và đánh dấu Hoàn thành dự án.`,
+                                )
+                              }
+                            >
+                              Nghiệm thu &amp; Hoàn thành dự án
+                            </button>
+                            <button
+                              type="button"
+                              className="button-warning button-sm"
+                              onClick={() =>
+                                void handleMilestoneAction(
+                                  ms.id,
+                                  'request-revision',
+                                  { revisionNote: revisionOrRefundNote },
+                                  `Đã yêu cầu sửa lại bàn giao cho cột mốc "${ms.title}".`,
+                                )
+                              }
+                            >
+                              Yêu cầu sửa lại
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {ledgerData && ledgerData.ledgerEntries.length > 0 && (
+              <div style={{ marginTop: 24 }}>
+                <h3>Sổ cái giao dịch dự án ({ledgerData.ledgerEntries.length} bút toán)</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Loại bút toán</th>
+                        <th>Chiều</th>
+                        <th>Đối tượng thụ hưởng</th>
+                        <th>Số tiền</th>
+                        <th>Mô tả</th>
+                        <th>Thời gian</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ledgerData.ledgerEntries.map((entry) => (
+                        <tr key={entry.id}>
+                          <td className="mono-code">{entry.entryType}</td>
+                          <td>
+                            <span
+                              className={`status-badge ${
+                                entry.direction === 'CREDIT' ? 'badge-success' : 'badge-warning'
+                              }`}
+                            >
+                              {entry.direction}
+                            </span>
+                          </td>
+                          <td>{entry.beneficiaryRole}</td>
+                          <td className="tnum">
+                            <strong>{entry.amount.toLocaleString('vi-VN')} VNĐ</strong>
+                          </td>
+                          <td>{entry.description}</td>
+                          <td className="tnum">
+                            {new Date(entry.createdAt).toLocaleString('vi-VN')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <TeamPayoutDistributionPanel
+            milestones={milestones.map((m) => ({
+              id: m.id,
+              title: m.title,
+              amount: m.amount,
+              status: m.status,
+            }))}
+            onRefreshLedger={async () => {
+              await loadProjectLedger(projectId);
+              await loadGlobalReconciliation();
+            }}
+          />
+        </>
       )}
 
-      {reconciliationSummary && (
-        <div
-          style={{
-            marginTop: 24,
-            border: '1px solid #94a3b8',
-            borderRadius: 8,
-            padding: 16,
-            background: '#f8fafc',
-          }}
-        >
-          <h3>
-            Báo cáo Đối soát Tổng hợp Sổ cái & Quỹ Lab Toàn Hệ thống (D13 — LAB_ADMIN / SYSTEM_ADMIN)
-          </h3>
-          <p style={{ margin: '6px 0', fontSize: 14 }}>
-            Tổng cột mốc: <strong>{reconciliationSummary.totalMilestones}</strong> | Đã nạp ký quỹ:{' '}
-            <strong>
-              {reconciliationSummary.ledgerTotals.totalEscrowDeposited.toLocaleString('vi-VN')} VNĐ
-            </strong>{' '}
-            | Đã giải ngân 70/20/10:{' '}
-            <strong>
-              {reconciliationSummary.ledgerTotals.totalDisbursed702010.toLocaleString('vi-VN')} VNĐ
-            </strong>{' '}
-            | Đã hoàn trả DN:{' '}
-            <strong>
-              {reconciliationSummary.ledgerTotals.totalRefundedToEnterprise.toLocaleString('vi-VN')}{' '}
-              VNĐ
-            </strong>{' '}
-            | Số dư Ký quỹ đang giữ:{' '}
-            <strong>
-              {reconciliationSummary.ledgerTotals.totalEscrowHeldBalance.toLocaleString('vi-VN')}{' '}
-              VNĐ
-            </strong>{' '}
-            | Bất biến Sổ cái:{' '}
-            <strong>{reconciliationSummary.invariantHold ? 'PASS (Cân bằng 100%)' : 'FAIL'}</strong>
-          </p>
-        </div>
+      {activeTab === 'DISPUTES' && (
+        <>
+          <section className="section-card">
+            <div className="section-card-header">
+              <h2>Khiếu nại &amp; Tranh chấp tài chính</h2>
+            </div>
+
+            {user?.role !== UserRole.LAB_ADMIN && user?.role !== UserRole.SYSTEM_ADMIN && (
+              <form
+                onSubmit={handleRaiseDispute}
+                style={{ border: 0, boxShadow: 'none', padding: 0, marginBottom: 20 }}
+              >
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label htmlFor="disp-ms">Chọn cột mốc liên quan *</label>
+                    <select
+                      id="disp-ms"
+                      value={disputeMilestoneId}
+                      onChange={(e) => setDisputeMilestoneId(e.target.value)}
+                      required
+                    >
+                      <option value="">-- Chọn cột mốc --</option>
+                      {milestones.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.title} ({m.amount.toLocaleString('vi-VN')} VNĐ — {m.status})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-field">
+                    <label htmlFor="disp-ev">Liên kết bằng chứng (tùy chọn)</label>
+                    <input
+                      id="disp-ev"
+                      type="url"
+                      value={disputeEvidenceUrl}
+                      onChange={(e) => setDisputeEvidenceUrl(e.target.value)}
+                      placeholder="https://..."
+                    />
+                  </div>
+
+                  <div className="form-field form-field-full">
+                    <label htmlFor="disp-reason">Nội dung khiếu nại / tranh chấp *</label>
+                    <textarea
+                      id="disp-reason"
+                      rows={2}
+                      required
+                      minLength={10}
+                      value={disputeReason}
+                      onChange={(e) => setDisputeReason(e.target.value)}
+                      placeholder="Mô tả rõ bất đồng về bàn giao, tiến độ hoặc thanh toán..."
+                    />
+                  </div>
+                </div>
+
+                <div className="action-bar">
+                  <button
+                    type="submit"
+                    className="button-danger"
+                    disabled={!disputeMilestoneId}
+                  >
+                    Gửi khiếu nại lên Lab
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {isAdmin && disputes.length > 0 && (
+              <div className="form-field" style={{ maxWidth: 640, marginBottom: 16 }}>
+                <label htmlFor="disp-resolve-note">Kết luận phân xử của Lab Admin</label>
+                <input
+                  id="disp-resolve-note"
+                  type="text"
+                  value={resolutionNote}
+                  onChange={(e) => setResolutionNote(e.target.value)}
+                />
+              </div>
+            )}
+
+            {disputes.length === 0 ? (
+              <div className="compact-empty">
+                Dự án chưa ghi nhận khiếu nại tài chính nào.
+              </div>
+            ) : (
+              <div className="item-list">
+                {disputes.map((d) => (
+                  <article key={d.id} className="item-card item-card-subtle">
+                    <div className="item-card-head">
+                      <div>
+                        <h3 className="item-card-title">{d.code}</h3>
+                        <div className="item-card-meta">
+                          <span>Bên gửi: {d.raisedByRole}</span>
+                          <span className="tnum">
+                            {new Date(d.createdAt).toLocaleString('vi-VN')}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`status-badge ${
+                          d.status === 'OPEN'
+                            ? 'badge-warning'
+                            : d.status === 'REJECTED'
+                              ? 'badge-danger'
+                              : 'badge-success'
+                        }`}
+                      >
+                        {d.status}
+                      </span>
+                    </div>
+
+                    <p style={{ margin: 0 }}>{d.reason}</p>
+                    {d.resolutionNote && (
+                      <div className="alert alert-info" style={{ marginBottom: 0 }}>
+                        <strong>Quyết định phân xử:</strong> {d.resolutionNote}
+                      </div>
+                    )}
+
+                    {isAdmin && d.status === 'OPEN' && (
+                      <div className="action-bar" style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="button-success button-sm"
+                          onClick={() =>
+                            void handleResolveDispute(d.id, 'RESOLVED_RELEASE_TO_TEAM')
+                          }
+                        >
+                          Giải ngân cho Nhóm 70/20/10
+                        </button>
+                        <button
+                          type="button"
+                          className="button-warning button-sm"
+                          onClick={() =>
+                            void handleResolveDispute(d.id, 'RESOLVED_REFUND_TO_ENTERPRISE')
+                          }
+                        >
+                          Hoàn tiền Doanh nghiệp
+                        </button>
+                        <button
+                          type="button"
+                          className="button-danger button-sm"
+                          onClick={() => void handleResolveDispute(d.id, 'REJECTED')}
+                        >
+                          Bác bỏ khiếu nại
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <ProjectSettlementPanel defaultProjectId={projectId} />
+        </>
       )}
-    </div>
+
+      {activeTab === 'CLOSURE' && (
+        <>
+          {reconciliationSummary && (
+            <section className="section-card">
+              <div className="section-card-header">
+                <h2>Đối soát sổ cái toàn hệ thống</h2>
+              </div>
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <span className="kpi-label">Tổng nạp ký quỹ hệ thống</span>
+                  <strong className="kpi-value">
+                    {reconciliationSummary.ledgerTotals.totalEscrowDeposited.toLocaleString(
+                      'vi-VN',
+                    )}{' '}
+                    đ
+                  </strong>
+                  <span className="kpi-meta">
+                    Tổng cột mốc: {reconciliationSummary.totalMilestones}
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="kpi-label">70% Sinh viên đã giải ngân</span>
+                  <strong className="kpi-value">
+                    {reconciliationSummary.ledgerTotals.totalTeam70.toLocaleString('vi-VN')} đ
+                  </strong>
+                  <span className="kpi-meta">
+                    Đã giải ngân: {reconciliationSummary.milestonesByStatus.disbursed} mốc
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="kpi-label">20% Mentor đã giải ngân</span>
+                  <strong className="kpi-value">
+                    {reconciliationSummary.ledgerTotals.totalMentor20.toLocaleString('vi-VN')} đ
+                  </strong>
+                  <span className="kpi-meta">
+                    Đang giữ: {reconciliationSummary.ledgerTotals.totalEscrowHeldBalance.toLocaleString('vi-VN')} đ
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="kpi-label">10% Quỹ vận hành Lab</span>
+                  <strong className="kpi-value">
+                    {reconciliationSummary.ledgerTotals.totalLab10.toLocaleString('vi-VN')} đ
+                  </strong>
+                  <span className="kpi-meta">
+                    Toàn vẹn sổ cái:{' '}
+                    {reconciliationSummary.invariantHold ? 'PASS (100%)' : 'Cảnh báo'}
+                  </span>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <FinancialClosureAndTransparencyPanel defaultProjectId={projectId} />
+        </>
+      )}
+    </main>
   );
 };

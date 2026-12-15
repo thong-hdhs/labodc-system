@@ -90,8 +90,8 @@ function listPath(category: FileCategory, taskId?: string, reportId?: string) {
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export const FileAttachmentsPanel: React.FC<FileAttachmentsPanelProps> = ({
@@ -228,15 +228,30 @@ export const FileAttachmentsPanel: React.FC<FileAttachmentsPanelProps> = ({
     }
   };
 
+  if (!canUpload && !loading && files.length === 0 && !error && !notice) {
+    return null;
+  }
+
   return (
-    <section aria-label={`Tệp đính kèm ${category}`} style={{ margin: '12px 0' }}>
+    <section
+      aria-label={`Tệp đính kèm ${category}`}
+      style={{
+        margin: '12px 0',
+        padding: '12px 14px',
+        borderRadius: 10,
+        border: '1px solid var(--line)',
+        background: '#fbfaf6',
+      }}
+    >
       {canUpload && (
-        <label>
-          {category === 'AVATAR'
-            ? 'Tải ảnh đại diện'
-            : category === 'PORTFOLIO'
-              ? 'Thêm tệp portfolio'
-              : 'Đính kèm tài liệu'}
+        <label style={{ display: 'grid', gap: 6 }}>
+          <strong>
+            {category === 'AVATAR'
+              ? 'Tải ảnh đại diện'
+              : category === 'PORTFOLIO'
+                ? 'Thêm tệp portfolio'
+                : 'Tài liệu đính kèm'}
+          </strong>
           <input
             type="file"
             accept={acceptedFiles[category]}
@@ -245,22 +260,29 @@ export const FileAttachmentsPanel: React.FC<FileAttachmentsPanelProps> = ({
           />
         </label>
       )}
-      {category !== 'AVATAR' && (
-        <small>Private; giới hạn {formatBytes(limitsInBytes[category])}.</small>
+      {!canUpload && files.length > 0 && (
+        <strong style={{ display: 'block', marginBottom: 6 }}>Tài liệu đính kèm</strong>
+      )}
+      {canUpload && category !== 'AVATAR' && (
+        <small style={{ color: 'var(--muted)', display: 'block', marginTop: 4 }}>
+          Tối đa {formatBytes(limitsInBytes[category])} · Lưu trữ bảo mật
+        </small>
       )}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {loading ? (
-        <p>Đang tải danh sách tệp...</p>
+        <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>Đang tải danh sách tài liệu...</p>
       ) : files.length === 0 ? (
-        <p>Chưa có tệp.</p>
+        <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>Chưa có tài liệu đính kèm.</p>
       ) : (
-        <ul>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
           {files.map((file) => (
             <li key={file.id}>
-              {file.fileName} — {formatBytes(file.sizeBytes)}{' '}
+              {file.fileName} ({formatBytes(file.sizeBytes)}){' '}
               <button
                 type="button"
+                className="button button-secondary"
+                style={{ padding: '4px 10px', fontSize: 12 }}
                 onClick={() => void download(file)}
                 disabled={Boolean(busy)}
               >

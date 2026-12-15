@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
 import './talent-pages.css';
@@ -16,6 +17,25 @@ interface TalentApplication {
     companyName: string;
     status: string;
   } | null;
+}
+
+function formatAppStatus(status: string): { label: string; cls: string } {
+  switch (status) {
+    case 'SUBMITTED':
+      return { label: 'Đã nộp · Chờ xét duyệt', cls: 'badge-info' };
+    case 'UNDER_REVIEW':
+      return { label: 'Mentor đang xét duyệt', cls: 'badge-warn' };
+    case 'INTERVIEW':
+      return { label: 'Phỏng vấn chuyên môn', cls: 'badge-warn' };
+    case 'ACCEPTED':
+      return { label: 'Đã được chấp nhận', cls: 'badge-success' };
+    case 'REJECTED':
+      return { label: 'Chưa phù hợp', cls: 'badge-danger' };
+    case 'WITHDRAWN':
+      return { label: 'Đã rút đơn', cls: 'badge-neutral' };
+    default:
+      return { label: status, cls: 'badge-neutral' };
+  }
 }
 
 export const TalentApplicationsPage: React.FC = () => {
@@ -39,8 +59,8 @@ export const TalentApplicationsPage: React.FC = () => {
       });
       if (!response.ok) throw new Error(await readError(response));
       setApplications((await response.json()) as TalentApplication[]);
-    } catch (loadError) {
-    setError('Không thể tải danh sách đơn ứng tuyển lúc này. Vui lòng thử lại.');
+    } catch {
+      setError('Không thể tải danh sách đơn ứng tuyển lúc này. Vui lòng thử lại.');
     } finally {
       setLoading(false);
     }
@@ -63,42 +83,122 @@ export const TalentApplicationsPage: React.FC = () => {
         },
       );
       if (!response.ok) throw new Error(await readError(response));
-      setNotice('Đã rút đơn ứng tuyển.');
+      setNotice('Đã rút đơn ứng tuyển thành công.');
       await loadApplications();
     } catch (withdrawError) {
       setError(withdrawError instanceof Error ? withdrawError.message : 'Không thể rút đơn.');
     }
   };
 
+  const acceptedCount = applications.filter((a) => a.status === 'ACCEPTED').length;
+  const pendingCount = applications.filter((a) =>
+    ['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW'].includes(a.status),
+  ).length;
+  const closedCount = applications.filter((a) =>
+    ['REJECTED', 'WITHDRAWN'].includes(a.status),
+  ).length;
+
   return (
     <main className="talent-page">
-      <h1>Đơn ứng tuyển của tôi</h1>
-      <button type="button" onClick={() => void loadApplications()} disabled={loading}>
-        Làm mới trạng thái
-      </button>
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      <header className="page-header" style={{ marginBottom: 16 }}>
+        <h1>Đơn ứng tuyển của tôi</h1>
+        <div className="btn-group" style={{ marginTop: 0 }}>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => void loadApplications()}
+            disabled={loading}
+          >
+            Làm mới
+          </button>
+          <Link className="button button-primary" to="/talent/projects">
+            Khám phá thêm dự án
+          </Link>
+        </div>
+      </header>
+
+      <div className="dash-kpi-grid">
+        <div className="dash-kpi-card accent-blue">
+          <span className="dash-kpi-label">Tổng đơn đã nộp</span>
+          <strong className="dash-kpi-value">{applications.length}</strong>
+          <span className="dash-kpi-sub">Tất cả dự án đã đăng ký</span>
+        </div>
+        <div className="dash-kpi-card accent-warn">
+          <span className="dash-kpi-label">Đang xét duyệt</span>
+          <strong className="dash-kpi-value">{pendingCount}</strong>
+          <span className="dash-kpi-sub">Chờ duyệt / Phỏng vấn</span>
+        </div>
+        <div className="dash-kpi-card accent-green">
+          <span className="dash-kpi-label">Đã được nhận</span>
+          <strong className="dash-kpi-value">{acceptedCount}</strong>
+          <span className="dash-kpi-sub">Sẵn sàng tham gia Team</span>
+        </div>
+        <div className="dash-kpi-card accent-coral">
+          <span className="dash-kpi-label">Đã đóng / Rút đơn</span>
+          <strong className="dash-kpi-value">{closedCount}</strong>
+          <span className="dash-kpi-sub">Đơn kết thúc</span>
+        </div>
+      </div>
+
+      {error && <div className="alert alert-error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+      {notice && <div className="alert alert-success" role="status" style={{ marginBottom: 14 }}>{notice}</div>}
+
       {loading ? (
         <p role="status">Đang tải đơn ứng tuyển...</p>
       ) : applications.length === 0 ? (
-        <p>Bạn chưa có đơn ứng tuyển nào.</p>
+        <div className="empty-state">
+          <span className="empty-state-icon" aria-hidden="true">◎</span>
+          <h2>Bạn chưa nộp đơn ứng tuyển nào</h2>
+          <p>Khám phá các dự án đang mở tuyển để đăng ký tham gia cùng doanh nghiệp.</p>
+          <Link className="button button-primary" to="/talent/projects">
+            Xem danh sách dự án
+          </Link>
+        </div>
       ) : (
-        <ul>
-          {applications.map((application) => (
-            <li key={application.id}>
-              <h2>{application.project?.title ?? `Dự án ${application.projectId}`}</h2>
-              <p>{application.project?.companyName ?? 'Thông tin dự án không còn công khai'}</p>
-              <p>Mã dự án: {application.project?.code ?? application.projectId}</p>
-              <p>Trạng thái đơn: <strong>{application.status}</strong></p>
-              <p>Ngày gửi: {new Date(application.createdAt).toLocaleString()}</p>
-              {['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW'].includes(application.status) && (
-                <button type="button" onClick={() => void withdraw(application.id)}>
-                  Rút đơn
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div style={{ display: 'grid', gap: 14 }}>
+          {applications.map((application) => {
+            const st = formatAppStatus(application.status);
+            return (
+              <article key={application.id} className="report-card" style={{ margin: 0 }}>
+                <div className="lab-admin-card-header">
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>
+                      {application.project?.title ?? `Dự án #${application.projectId.slice(0, 8)}`}
+                    </h2>
+                    <p className="field-helper" style={{ margin: '6px 0 0' }}>
+                      <strong>{application.project?.companyName ?? 'Doanh nghiệp đối tác'}</strong>
+                      {' · '}
+                      <span className="mono-code">{application.project?.code ?? '—'}</span>
+                    </p>
+                  </div>
+                  <span className={`status-badge ${st.cls}`}>{st.label}</span>
+                </div>
+
+                <p className="field-helper" style={{ marginTop: 12 }}>
+                  <strong>Ngày nộp đơn:</strong>{' '}
+                  {new Date(application.createdAt).toLocaleString('vi-VN')}
+                </p>
+
+                <div className="btn-group">
+                  {application.status === 'ACCEPTED' && (
+                    <Link className="button button-primary" to="/talent/team">
+                      Vào không gian Team &amp; Công việc
+                    </Link>
+                  )}
+                  {['SUBMITTED', 'UNDER_REVIEW', 'INTERVIEW'].includes(application.status) && (
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() => void withdraw(application.id)}
+                    >
+                      Rút đơn ứng tuyển
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       )}
     </main>
   );

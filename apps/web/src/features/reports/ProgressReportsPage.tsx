@@ -1,5 +1,5 @@
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { UserRole } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
@@ -187,8 +187,21 @@ async function apiRequest<T>(
 
 export const ProgressReportsPage: React.FC = () => {
   const { accessToken, user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const activeSection =
+    searchParams.get('section') === 'evaluations'
+      ? 'evaluations'
+      : searchParams.get('section') === 'contributions'
+        ? 'contributions'
+        : 'reports';
   const [projects, setProjects] = useState<ProjectTeamView[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [reportPage, setReportPage] = useState(1);
+  const [evalPage, setEvalPage] = useState(1);
+  const [contribPage, setContribPage] = useState(1);
+  const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
+  const [expandedEvalId, setExpandedEvalId] = useState<string | null>(null);
+  const PAGE_SIZE = 6;
   const [reports, setReports] = useState<ProgressReport[]>([]);
   const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
   const [contributions, setContributions] = useState<Contribution[]>([]);
@@ -246,29 +259,37 @@ export const ProgressReportsPage: React.FC = () => {
         const selected = assignedProjects.find(
           (item) => item.project.id === selectedProjectId,
         );
-        const projectId = selected?.project.id ?? assignedProjects[0]?.project.id;
+        const defaultProject =
+          assignedProjects.find((item) => Boolean(item.team)) ??
+          assignedProjects[0];
+        const projectId = selected?.project.id ?? defaultProject?.project.id;
         if (projectId !== selectedProjectId) {
           setSelectedProjectId(projectId ?? '');
         }
         const data = await Promise.all(
-          assignedProjects.map(async ({ project }) => {
-            const projectTeam = assignedProjects.find(
-              (item) => item.project.id === project.id,
-            )?.team;
+          assignedProjects.map(async ({ project, team: projectTeam }) => {
+            if (!projectTeam) {
+              return {
+                team: null,
+                reports: [] as ProgressReport[],
+                evaluations: [] as Evaluation[],
+                contributions: [] as Contribution[],
+              };
+            }
             const [projectReports, projectEvaluations, projectContributions] =
               await Promise.all([
                 apiRequest<ProgressReport[]>(
                   `/mentor/projects/${project.id}/reports`,
                   accessToken,
-                ),
+                ).catch(() => [] as ProgressReport[]),
                 apiRequest<Evaluation[]>(
                   `/mentor/projects/${project.id}/evaluations`,
                   accessToken,
-                ),
+                ).catch(() => [] as Evaluation[]),
                 apiRequest<Contribution[]>(
                   `/mentor/projects/${project.id}/contributions`,
                   accessToken,
-                ),
+                ).catch(() => [] as Contribution[]),
               ]);
             return {
               team: projectTeam,
@@ -298,12 +319,21 @@ export const ProgressReportsPage: React.FC = () => {
           setAllocationShares(defaultAllocationShares(teamForRequests.members));
         }
       } else if (isLabAdmin) {
-        const [allReports, allEvaluations, allContributions] = await Promise.all([
+        const [allReports, allEvaluations, allContributions, allProposals] = await Promise.all([
           apiRequest<ProgressReport[]>('/lab-admin/reports', accessToken),
           apiRequest<Evaluation[]>('/lab-admin/evaluations', accessToken),
           apiRequest<Contribution[]>('/lab-admin/contributions', accessToken),
+          apiRequest<Array<{ id: string; code: string; title: string }>>(
+            '/lab-admin/proposals',
+            accessToken,
+          ).catch(() => []),
         ]);
-        setProjects([]);
+        setProjects(
+          allProposals.map((p) => ({
+            project: { id: p.id, code: p.code, title: p.title },
+            team: null,
+          })),
+        );
         setReports(allReports);
         setEvaluations(allEvaluations);
         setContributions(allContributions);
@@ -648,41 +678,109 @@ export const ProgressReportsPage: React.FC = () => {
 
   if (loading) return <main><p>Đang tải báo cáo...</p></main>;
 
+  const resolveMemberName = (memberId: string): string => {
+    for (const item of projects) {
+      const found = item.team?.members.find((m) => m.userId === memberId);
+      if (found) return found.fullName;
+    }
+    return `Thành viên #${memberId.slice(0, 6)}`;
+  };
+
+  const resolveProjectLabel = (projectId: string): string => {
+    const found = projects.find((item) => item.project.id === projectId);
+    if (found) return `${found.project.code} — ${found.project.title}`;
+    return `Dự án #${projectId.slice(0, 8)}`;
+  };
+
+  const formatReportStatusBadge = (status: ReportStatus) => {
+    if (status === 'APPROVED') return { label: 'Đã phê duyệt', cls: 'badge-success' };
+    if (status === 'SUBMITTED') return { label: 'Chờ tiếp nhận', cls: 'badge-info' };
+    if (status === 'IN_REVIEW') return { label: 'Đang xem xét', cls: 'badge-warn' };
+    if (status === 'CHANGES_REQUESTED') return { label: 'Cần chỉnh sửa', cls: 'badge-danger' };
+    return { label: 'Bản nháp', cls: 'badge-neutral' };
+  };
+
+  const approvedReportCount = reports.filter((r) => r.status === 'APPROVED').length;
+  const pendingReportCount = reports.filter((r) => ['SUBMITTED', 'IN_REVIEW'].includes(r.status)).length;
+  const finalEvalCount = evaluations.filter((e) => e.status === 'EVALUATION_FINAL').length;
+
+  const totalReportPages = Math.max(1, Math.ceil(reports.length / PAGE_SIZE));
+  const pagedReports = reports.slice((reportPage - 1) * PAGE_SIZE, reportPage * PAGE_SIZE);
+  const totalEvalPages = Math.max(1, Math.ceil(evaluations.length / PAGE_SIZE));
+  const pagedEvaluations = evaluations.slice((evalPage - 1) * PAGE_SIZE, evalPage * PAGE_SIZE);
+  const totalContribPages = Math.max(1, Math.ceil(contributions.length / PAGE_SIZE));
+  const pagedContributions = contributions.slice((contribPage - 1) * PAGE_SIZE, contribPage * PAGE_SIZE);
+
+  const pageHeading =
+    activeSection === 'evaluations'
+      ? 'Đánh giá sinh viên'
+      : activeSection === 'contributions'
+        ? 'Ghi nhận đóng góp & Quỹ 70%'
+        : 'Báo cáo tiến độ dự án';
+
   return (
-    <main style={{ maxWidth: 1100, margin: '0 auto', padding: 24 }}>
-      <header className="page-header">
+    <main className="talent-page" style={{ maxWidth: 1120, margin: '0 auto' }}>
+      <header className="page-header" style={{ marginBottom: 16 }}>
         <div>
-          <h1>Báo cáo, đánh giá và đóng góp</h1>
+          <h1>{pageHeading}</h1>
         </div>
       </header>
 
-      {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}
-      {notice && <p role="status" style={{ color: '#067647' }}>{notice}</p>}
+      <div className="dash-kpi-grid">
+        <div className="dash-kpi-card accent-blue">
+          <span className="dash-kpi-label">Tổng báo cáo</span>
+          <strong className="dash-kpi-value">{reports.length}</strong>
+          <span className="dash-kpi-sub">Đã duyệt: {approvedReportCount}</span>
+        </div>
+        <div className="dash-kpi-card accent-warn">
+          <span className="dash-kpi-label">Báo cáo chờ duyệt</span>
+          <strong className="dash-kpi-value">{pendingReportCount}</strong>
+          <span className="dash-kpi-sub">Cần tiếp nhận / review</span>
+        </div>
+        <div className="dash-kpi-card accent-green">
+          <span className="dash-kpi-label">Đánh giá đã chốt</span>
+          <strong className="dash-kpi-value">{finalEvalCount}</strong>
+          <span className="dash-kpi-sub">Tổng phiếu đánh giá: {evaluations.length}</span>
+        </div>
+        <div className="dash-kpi-card accent-coral">
+          <span className="dash-kpi-label">Ghi nhận đóng góp</span>
+          <strong className="dash-kpi-value">{contributions.length}</strong>
+          <span className="dash-kpi-sub">Minh chứng chia quỹ 70%</span>
+        </div>
+      </div>
+
+      {error && <div className="alert alert-error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+      {notice && <div className="alert alert-success" role="status" style={{ marginBottom: 14 }}>{notice}</div>}
 
       {isMentor && projects.length > 0 && (
-        <label>
-          Dự án
-          <select
-            value={selectedProjectId}
-            onChange={(event) => setSelectedProjectId(event.target.value)}
-          >
-            {projects.map(({ project }) => (
-              <option key={project.id} value={project.id}>
-                {project.code} — {project.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <section className="section-card" style={{ marginBottom: 20 }}>
+          <div className="form-field">
+            <label htmlFor="mentor-report-project">Dự án đang thao tác</label>
+            <select
+              id="mentor-report-project"
+              value={selectedProjectId}
+              onChange={(event) => setSelectedProjectId(event.target.value)}
+            >
+              {projects.map(({ project }) => (
+                <option key={project.id} value={project.id}>
+                  {project.code} — {project.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
       )}
 
       {isMentor && projects.length === 0 && (
-        <p>Chưa có dự án được phân công cho Mentor.</p>
+        <p className="compact-empty">Chưa có dự án được phân công cho Mentor.</p>
       )}
 
-      {(isLeader || (isMentor && Boolean(selectedProject))) && (
-        <section>
-          <h2>{editReportId ? 'Cập nhật báo cáo' : 'Tạo báo cáo tháng/giai đoạn'}</h2>
-          <form onSubmit={saveReport}>
+      {activeSection === 'reports' && (isLeader || (isMentor && Boolean(selectedProject))) && (
+        <section className="section-card" style={{ marginBottom: 20 }}>
+          <div className="section-card-header">
+            <h2>{editReportId ? 'Cập nhật báo cáo' : 'Tạo báo cáo tháng / giai đoạn'}</h2>
+          </div>
+          <form onSubmit={saveReport} className="form-grid">
             {isMentor && (
               <label>
                 Phạm vi báo cáo
@@ -757,28 +855,33 @@ export const ProgressReportsPage: React.FC = () => {
                 />
               </label>
             ))}
-            <button type="submit" disabled={busy === 'save-report'}>
-              {busy === 'save-report' ? 'Đang lưu...' : 'Lưu và gửi báo cáo'}
-            </button>
-            {editReportId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditReportId('');
-                  setReportForm(emptyReportForm);
-                }}
-              >
-                Hủy sửa
+            <div className="form-field-full btn-group">
+              <button className="button button-primary" type="submit" disabled={busy === 'save-report'}>
+                {busy === 'save-report' ? 'Đang lưu...' : 'Lưu và gửi báo cáo'}
               </button>
-            )}
+              {editReportId && (
+                <button
+                  className="button button-secondary"
+                  type="button"
+                  onClick={() => {
+                    setEditReportId('');
+                    setReportForm(emptyReportForm);
+                  }}
+                >
+                  Hủy sửa
+                </button>
+              )}
+            </div>
           </form>
         </section>
       )}
 
-      {isMentor && selectedProject?.team && (
-        <section>
-          <h2>Đánh giá Mentor và ghi nhận đóng góp</h2>
-          <form onSubmit={saveEvaluation}>
+      {activeSection === 'evaluations' && isMentor && selectedProject?.team && (
+        <section className="section-card" style={{ marginBottom: 20 }}>
+          <div className="section-card-header">
+            <h2>Tạo phiếu đánh giá sinh viên</h2>
+          </div>
+          <form onSubmit={saveEvaluation} className="form-grid">
             <label>
               Thành viên
               <select
@@ -814,13 +917,21 @@ export const ProgressReportsPage: React.FC = () => {
               Feedback tổng quan
               <textarea required value={overallFeedback} onChange={(event) => setOverallFeedback(event.target.value)} />
             </label>
-            <button type="submit" disabled={busy === 'save-evaluation'}>
-              {busy === 'save-evaluation' ? 'Đang lưu...' : 'Chốt đánh giá'}
-            </button>
+            <div className="form-field-full btn-group">
+              <button className="button button-primary" type="submit" disabled={busy === 'save-evaluation'}>
+                {busy === 'save-evaluation' ? 'Đang lưu...' : 'Chốt đánh giá'}
+              </button>
+            </div>
           </form>
+        </section>
+      )}
 
-          <form onSubmit={saveContribution}>
-            <h3>Ghi nhận đóng góp</h3>
+      {activeSection === 'contributions' && isMentor && selectedProject?.team && (
+        <section className="section-card" style={{ marginBottom: 20 }}>
+          <div className="section-card-header">
+            <h2>Ghi nhận đóng góp thành viên</h2>
+          </div>
+          <form onSubmit={saveContribution} className="form-grid">
             <label>
               Thành viên
               <select
@@ -870,8 +981,8 @@ export const ProgressReportsPage: React.FC = () => {
         </section>
       )}
 
-      {isLeader && selectedProject?.team && (
-        <section>
+      {activeSection === 'contributions' && isLeader && selectedProject?.team && (
+        <section className="section-card" style={{ marginBottom: 20 }}>
           <h2>Đề xuất phân bổ nội bộ</h2>
           <p>
             Tỷ lệ áp dụng trong phần 70% của Team, tổng tỷ lệ thành viên phải là
@@ -990,8 +1101,8 @@ export const ProgressReportsPage: React.FC = () => {
         </section>
       )}
 
-      {isMentor && selectedProject?.team && (
-        <section>
+      {activeSection === 'contributions' && isMentor && selectedProject?.team && (
+        <section className="section-card" style={{ marginBottom: 20 }}>
           <h2>Duyệt đề xuất phân bổ nội bộ</h2>
           {allocationProposals
             .filter((proposal) => proposal.teamId === selectedProject.team?.id)
@@ -1056,8 +1167,8 @@ export const ProgressReportsPage: React.FC = () => {
         </section>
       )}
 
-      {(isLeader || (isMentor && Boolean(selectedProject?.team))) && (
-        <section>
+      {activeSection === 'contributions' && (isLeader || (isMentor && Boolean(selectedProject?.team))) && (
+        <section className="section-card" style={{ marginBottom: 20 }}>
           <h2>Báo cáo hiệu suất nhóm</h2>
           <p>
             Tổng hợp đóng góp và số đánh giá đã chốt trong kỳ; không hiển thị
@@ -1128,138 +1239,317 @@ export const ProgressReportsPage: React.FC = () => {
         </section>
       )}
 
-      <section>
-        <h2>Báo cáo ({reports.length})</h2>
-        {reports.length === 0 && <p>Chưa có báo cáo.</p>}
-        {reports.map((report) => (
-          <article key={report.id} style={{ border: '1px solid #ddd', padding: 12, margin: '12px 0' }}>
-            <h3>{report.periodType === 'MONTH' ? 'Báo cáo tháng' : 'Báo cáo giai đoạn'} · {report.periodStart} — {report.periodEnd}</h3>
-            {(isLabAdmin || isMentor) && <p>Project: {report.projectId}</p>}
-            <p>Trạng thái: <strong>{report.status}</strong> · phiên bản {report.version}</p>
-            <p>{report.summary}</p>
-            <p>Tiến độ: {report.progress}</p>
-            {report.blockers && <p>Vướng mắc: {report.blockers}</p>}
-            <p>Bước tiếp theo: {report.nextSteps}</p>
-            {report.reviewNote && <p>Ghi chú review: {report.reviewNote}</p>}
-            <FileAttachmentsPanel
-              category="REPORT_DOCUMENT"
-              reportId={report.id}
-              canUpload={
-                isMentor || isLabAdmin || report.authorUserId === user?.id
-              }
-            />
-            <button
-              disabled={Boolean(busy)}
-              onClick={() => void viewReportHistory(report.id)}
-            >
-              Xem lịch sử
-            </button>
-            {(isMentor || isLabAdmin) && report.status === 'SUBMITTED' && (
-              <button
-                disabled={Boolean(busy)}
-                onClick={() => void reviewAction(report, 'start-review')}
-              >
-                Tiếp nhận review
-              </button>
-            )}
-            {(isMentor || isLabAdmin) && report.status === 'IN_REVIEW' && (
-              <>
-                <button
-                  disabled={Boolean(busy)}
-                  onClick={() => void reviewAction(report, 'approve')}
-                >
-                  Duyệt
-                </button>
-                <input
-                  aria-label="Nhận xét yêu cầu chỉnh sửa"
-                  placeholder="Ghi chú bắt buộc khi trả chỉnh sửa"
-                  value={reviewNote}
-                  onChange={(event) => setReviewNote(event.target.value)}
-                />
-                <button
-                  disabled={Boolean(busy) || !reviewNote.trim()}
-                  onClick={() =>
-                    void reviewAction(report, 'request-changes', { note: reviewNote })
-                  }
-                >
-                  Yêu cầu chỉnh sửa
-                </button>
-              </>
-            )}
-            {isLeader &&
-              report.authorUserId === user?.id &&
-              ['DRAFT', 'CHANGES_REQUESTED'].includes(report.status) && (
-                <button onClick={() => startEditing(report)}>Sửa và gửi lại</button>
-              )}
-            {isMentor &&
-              report.authorUserId === user?.id &&
-              ['DRAFT', 'CHANGES_REQUESTED'].includes(report.status) && (
-                <button onClick={() => startEditing(report)}>Sửa và gửi lại</button>
-              )}
-            {historyReportId === report.id && (
-              <ol>
-                {reportHistory.map((event) => (
-                  <li key={event.id}>
-                    {event.createdAt} — {event.action} ({event.fromStatus ?? '—'} → {event.toStatus})
-                    {event.note && `: ${event.note}`}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </article>
-        ))}
-      </section>
+      {activeSection === 'reports' && (
+        <section>
+          <h2 style={{ marginBottom: 12 }}>Danh sách báo cáo ({reports.length})</h2>
+          {reports.length === 0 && <p className="compact-empty">Chưa có báo cáo nào.</p>}
+          <div style={{ display: 'grid', gap: 10 }}>
+            {pagedReports.map((report) => {
+              const st = formatReportStatusBadge(report.status);
+              const isOpen = expandedReportId === report.id;
+              return (
+                <article key={report.id} className="compact-row-card">
+                  <div
+                    className="compact-row-header"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isOpen}
+                    onClick={() => setExpandedReportId(isOpen ? null : report.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedReportId(isOpen ? null : report.id);
+                      }
+                    }}
+                  >
+                    <div className="compact-row-main">
+                      <h3 className="compact-row-title">
+                        {report.periodType === 'MONTH' ? 'Báo cáo tháng' : 'Báo cáo giai đoạn'} · {report.periodStart} → {report.periodEnd}
+                      </h3>
+                      <p className="compact-row-meta">
+                        {(isLabAdmin || isMentor) ? `${resolveProjectLabel(report.projectId)} · ` : ''}
+                        Phiên bản {report.version}
+                      </p>
+                    </div>
+                    <div className="compact-row-actions">
+                      <span className={`status-badge ${st.cls}`}>{st.label}</span>
+                      <span className={`row-chevron ${isOpen ? 'open' : ''}`} aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M9 18l6-6-6-6" />
+                        </svg>
+                      </span>
+                    </div>
+                  </div>
 
-      <section>
-        <h2>Đánh giá ({evaluations.length})</h2>
-        {evaluations.map((evaluation) => (
-          <article key={evaluation.id} style={{ border: '1px solid #ddd', padding: 12, margin: '12px 0' }}>
-            <p>Kỳ: {evaluation.periodStart} — {evaluation.periodEnd}</p>
-            {(isLabAdmin || isMentor) && <p>Thành viên: {evaluation.subjectUserId}</p>}
-            <p>Trạng thái: {evaluation.status}</p>
-            {evaluation.criteria.map((item, index) => (
-              <p key={`${evaluation.id}-${index}`}>
-                <strong>{item.criterion}:</strong> {item.feedback}
-              </p>
-            ))}
-            <p>{evaluation.overallFeedback}</p>
-            {isMentor && (
-              <>
-                <p>
-                  Talent xác nhận đã nhận:{' '}
-                  {evaluation.candidateAcknowledgedAt ?? 'Chưa xác nhận'}
-                </p>
-                <p>
-                  Phản hồi từ Talent:{' '}
-                  {evaluation.candidateFeedback ?? 'Chưa có phản hồi'}
-                </p>
-              </>
-            )}
-            {isMentor && evaluation.status === 'EVALUATION_DRAFT' && (
-              <button
-                disabled={Boolean(busy)}
-                onClick={() => void finalizeEvaluation(evaluation)}
-              >
-                Chốt đánh giá
-              </button>
-            )}
-          </article>
-        ))}
-        {evaluations.length === 0 && <p>Chưa có đánh giá được phép hiển thị.</p>}
-      </section>
+                  {isOpen && (
+                    <div className="compact-row-detail">
+                      <p><strong>Tóm tắt:</strong> {report.summary}</p>
+                      <p><strong>Tiến độ:</strong> {report.progress}</p>
+                      {report.blockers && <p><strong>Vướng mắc:</strong> {report.blockers}</p>}
+                      <p><strong>Bước tiếp theo:</strong> {report.nextSteps}</p>
+                      {report.reviewNote && (
+                        <div className="alert alert-success" style={{ margin: '10px 0' }}>
+                          <strong>Nhận xét phê duyệt:</strong> {report.reviewNote}
+                        </div>
+                      )}
+                      <FileAttachmentsPanel
+                        category="REPORT_DOCUMENT"
+                        reportId={report.id}
+                        canUpload={
+                          isMentor || isLabAdmin || report.authorUserId === user?.id
+                        }
+                      />
+                      <div className="btn-group">
+                        <button
+                          className="button button-outline button-sm"
+                          disabled={Boolean(busy)}
+                          onClick={() => void viewReportHistory(report.id)}
+                        >
+                          Xem lịch sử
+                        </button>
+                        {(isMentor || isLabAdmin) && report.status === 'SUBMITTED' && (
+                          <button
+                            className="button button-primary button-sm"
+                            disabled={Boolean(busy)}
+                            onClick={() => void reviewAction(report, 'start-review')}
+                          >
+                            Tiếp nhận review
+                          </button>
+                        )}
+                        {(isMentor || isLabAdmin) && report.status === 'IN_REVIEW' && (
+                          <>
+                            <button
+                              className="button button-success button-sm"
+                              disabled={Boolean(busy)}
+                              onClick={() => void reviewAction(report, 'approve')}
+                            >
+                              Phê duyệt báo cáo
+                            </button>
+                            <input
+                              aria-label="Nhận xét yêu cầu chỉnh sửa"
+                              placeholder="Ghi chú bắt buộc khi trả chỉnh sửa"
+                              style={{ minWidth: 220, flex: '1 1 220px' }}
+                              value={reviewNote}
+                              onChange={(event) => setReviewNote(event.target.value)}
+                            />
+                            <button
+                              className="button button-outline button-sm"
+                              disabled={Boolean(busy) || !reviewNote.trim()}
+                              onClick={() =>
+                                void reviewAction(report, 'request-changes', { note: reviewNote })
+                              }
+                            >
+                              Yêu cầu chỉnh sửa
+                            </button>
+                          </>
+                        )}
+                        {(isLeader || isMentor) &&
+                          report.authorUserId === user?.id &&
+                          ['DRAFT', 'CHANGES_REQUESTED'].includes(report.status) && (
+                            <button className="button button-outline button-sm" onClick={() => startEditing(report)}>
+                              Sửa và gửi lại
+                            </button>
+                          )}
+                      </div>
+                      {historyReportId === report.id && (
+                        <ol style={{ marginTop: 12, paddingLeft: 20 }}>
+                          {reportHistory.map((event) => (
+                            <li key={event.id}>
+                              {new Date(event.createdAt).toLocaleString('vi-VN')} — {event.action} ({event.fromStatus ?? '—'} → {event.toStatus})
+                              {event.note && `: ${event.note}`}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          {reports.length > PAGE_SIZE && (
+            <div className="pagination-bar">
+              <span>Trang {reportPage} / {totalReportPages} ({reports.length} báo cáo)</span>
+              <div className="btn-group">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={reportPage <= 1}
+                  onClick={() => setReportPage((p) => Math.max(1, p - 1))}
+                >
+                  Trang trước
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={reportPage >= totalReportPages}
+                  onClick={() => setReportPage((p) => Math.min(totalReportPages, p + 1))}
+                >
+                  Trang sau
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
-      <section>
-        <h2>Ghi nhận đóng góp ({contributions.length})</h2>
-        {contributions.map((record) => (
-          <article key={record.id}>
-            <p>
-              {record.periodStart} — {record.periodEnd}
-              {(isLabAdmin || isMentor) && ` · Thành viên ${record.userId}`}: {record.description}
-            </p>
-          </article>
-        ))}
-        {contributions.length === 0 && <p>Chưa có ghi nhận đóng góp.</p>}
-      </section>
+      {activeSection === 'evaluations' && (
+        <section>
+          <h2 style={{ marginBottom: 12 }}>Danh sách đánh giá ({evaluations.length})</h2>
+          <div style={{ display: 'grid', gap: 10 }}>
+            {pagedEvaluations.map((evaluation) => {
+              const isOpen = expandedEvalId === evaluation.id;
+              return (
+                <article key={evaluation.id} className="compact-row-card">
+                  <div
+                    className="compact-row-header"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isOpen}
+                    onClick={() => setExpandedEvalId(isOpen ? null : evaluation.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedEvalId(isOpen ? null : evaluation.id);
+                      }
+                    }}
+                  >
+                    <div className="compact-row-main">
+                      <h3 className="compact-row-title">
+                        {(isLabAdmin || isMentor)
+                          ? resolveMemberName(evaluation.subjectUserId)
+                          : `Đánh giá kỳ ${evaluation.periodStart} → ${evaluation.periodEnd}`}
+                      </h3>
+                      <p className="compact-row-meta">
+                        Kỳ: {evaluation.periodStart} → {evaluation.periodEnd} · {evaluation.criteria.length} tiêu chí
+                      </p>
+                    </div>
+                    <div className="compact-row-actions">
+                      <span
+                        className={`status-badge ${
+                          evaluation.status === 'EVALUATION_FINAL' ? 'badge-success' : 'badge-warn'
+                        }`}
+                      >
+                        {evaluation.status === 'EVALUATION_FINAL' ? 'Đã chốt' : 'Bản nháp'}
+                      </span>
+                      <span className={`row-chevron ${isOpen ? 'open' : ''}`} aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M9 18l6-6-6-6" />
+                        </svg>
+                      </span>
+                    </div>
+                  </div>
+                  {isOpen && (
+                    <div className="compact-row-detail">
+                      {evaluation.criteria.map((item, index) => (
+                        <p key={`${evaluation.id}-${index}`}>
+                          <strong>{item.criterion}:</strong> {item.feedback}
+                        </p>
+                      ))}
+                      <p><strong>Nhận xét chung:</strong> {evaluation.overallFeedback}</p>
+                      {isMentor && (
+                        <div className="field-helper" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
+                          <p style={{ margin: '2px 0' }}>
+                            <strong>Sinh viên xác nhận:</strong>{' '}
+                            {evaluation.candidateAcknowledgedAt
+                              ? new Date(evaluation.candidateAcknowledgedAt).toLocaleString('vi-VN')
+                              : 'Chưa xác nhận'}
+                          </p>
+                          <p style={{ margin: '2px 0' }}>
+                            <strong>Phản hồi từ sinh viên:</strong>{' '}
+                            {evaluation.candidateFeedback ?? 'Chưa có phản hồi'}
+                          </p>
+                        </div>
+                      )}
+                      {isMentor && evaluation.status === 'EVALUATION_DRAFT' && (
+                        <div className="btn-group">
+                          <button
+                            className="button button-primary button-sm"
+                            disabled={Boolean(busy)}
+                            onClick={() => void finalizeEvaluation(evaluation)}
+                          >
+                            Chốt đánh giá chính thức
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          {evaluations.length === 0 && (
+            <p className="compact-empty">Chưa có phiếu đánh giá nào được phép hiển thị.</p>
+          )}
+          {evaluations.length > PAGE_SIZE && (
+            <div className="pagination-bar">
+              <span>Trang {evalPage} / {totalEvalPages} ({evaluations.length} đánh giá)</span>
+              <div className="btn-group">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={evalPage <= 1}
+                  onClick={() => setEvalPage((p) => Math.max(1, p - 1))}
+                >
+                  Trang trước
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={evalPage >= totalEvalPages}
+                  onClick={() => setEvalPage((p) => Math.min(totalEvalPages, p + 1))}
+                >
+                  Trang sau
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeSection === 'contributions' && (
+        <section>
+          <h2>Danh sách ghi nhận đóng góp ({contributions.length})</h2>
+          {pagedContributions.map((record) => (
+            <article key={record.id} className="report-card">
+              <div className="lab-admin-card-header">
+                <strong>
+                  Kỳ {record.periodStart} → {record.periodEnd}
+                  {(isLabAdmin || isMentor) && ` · ${resolveMemberName(record.userId)}`}
+                </strong>
+                <span className="status-badge badge-info">Đã ghi nhận</span>
+              </div>
+              <p style={{ marginTop: 8 }}>{record.description}</p>
+            </article>
+          ))}
+          {contributions.length === 0 && (
+            <p className="compact-empty">Chưa có ghi nhận đóng góp nào.</p>
+          )}
+          {contributions.length > PAGE_SIZE && (
+            <div className="pagination-bar">
+              <span>Trang {contribPage} / {totalContribPages} ({contributions.length} ghi nhận)</span>
+              <div className="btn-group">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={contribPage <= 1}
+                  onClick={() => setContribPage((p) => Math.max(1, p - 1))}
+                >
+                  Trang trước
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={contribPage >= totalContribPages}
+                  onClick={() => setContribPage((p) => Math.min(totalContribPages, p + 1))}
+                >
+                  Trang sau
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
     </main>
   );
 };

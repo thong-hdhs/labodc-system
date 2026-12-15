@@ -42,8 +42,10 @@ export interface UpdateAccountGovernanceStatusDto {
 }
 
 export interface AccountGovernanceRecordDto {
+  id?: string;
   userId: string;
   email: string;
+  fullName?: string;
   role: UserRole;
   status: UserStatus;
   lastReasonNote: string;

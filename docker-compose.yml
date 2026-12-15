@@ -36,7 +36,12 @@ services:
       INITIAL_SYSADMIN_PASSWORD: ${INITIAL_SYSADMIN_PASSWORD:-ChangeMe_LabOdc@2026!}
       SEED_DEFAULT_USERS: ${SEED_DEFAULT_USERS:-true}
       PAYMENT_MODE: ${PAYMENT_MODE:-SANDBOX}
+      PAYOS_BASE_URL: ${PAYOS_BASE_URL:-https://api-merchant.payos.vn}
+      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID:-}
+      PAYOS_API_KEY: ${PAYOS_API_KEY:-}
       PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:-labodc_payos_sandbox_checksum_2026}
+      PAYOS_RETURN_URL: ${PAYOS_RETURN_URL:-http://localhost:5173/finance/payos-spike?status=return}
+      PAYOS_CANCEL_URL: ${PAYOS_CANCEL_URL:-http://localhost:5173/finance/payos-spike?status=cancel}
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}

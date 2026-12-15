@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
+import { SystemGovernancePanel } from './SystemGovernancePanel';
+import { ProductionReadinessChecklistPanel } from './ProductionReadinessChecklistPanel';
 import './system-admin-dashboard.css';
 
 interface GateSummaryResponse {
@@ -51,8 +53,32 @@ interface AuditLogItem {
   createdAt: string;
 }
 
+type ReadinessSubTab =
+  | 'READINESS'
+  | 'HANDOVER'
+  | 'GOLIVE'
+  | 'ARCHIVAL'
+  | 'HYPERCARE'
+  | 'DEFENSE'
+  | 'MOBILE_SYNC'
+  | 'MOBILE_BRIDGE'
+  | 'FREEZE';
+
 export const SystemAdminDashboardPage: React.FC = () => {
-  const { user, accessToken } = useAuth();
+  const { accessToken } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: 'OVERVIEW' | 'GOVERNANCE' | 'OPERATIONS' =
+    tabParam === 'governance'
+      ? 'GOVERNANCE'
+      : tabParam === 'operations'
+        ? 'OPERATIONS'
+        : 'OVERVIEW';
+  const setActiveTab = (next: 'OVERVIEW' | 'GOVERNANCE' | 'OPERATIONS') => {
+    setSearchParams({
+      tab: next === 'GOVERNANCE' ? 'governance' : next === 'OPERATIONS' ? 'operations' : 'overview',
+    });
+  };
   const [summary, setSummary] = useState<GateSummaryResponse | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -72,10 +98,10 @@ export const SystemAdminDashboardPage: React.FC = () => {
       ]);
 
       if (!sumRes.ok) {
-        throw new Error('Không thể tải dữ liệu tổng hợp MVP Gate D10.');
+        throw new Error('Không thể tải dữ liệu tổng hợp hệ thống.');
       }
-
       setSummary(await sumRes.json());
+
       if (!logRes.ok) {
         throw new Error('Không thể tải nhật ký bảo mật hệ thống.');
       }
@@ -88,203 +114,120 @@ export const SystemAdminDashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadDashboard();
+    void loadDashboard();
   }, [accessToken]);
 
   return (
-    <div className="system-admin-page">
-      <div
-        className="system-admin-header"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 20,
-        }}
-      >
+    <main className="page-stack">
+      <header className="page-header">
         <div>
-          <h1 style={{ margin: 0 }}>Tổng quan quản trị hệ thống</h1>
-          <p style={{ margin: '4px 0 0', color: '#475569' }}>
-            Giám sát Health Check, Vòng đời Dự án Doanh nghiệp, PayOS Sandbox &
-            Audit Logs
-          </p>
+          <p className="eyebrow">Quản trị hệ thống LabODC</p>
+          <h1>Tổng quan quản trị &amp; vận hành</h1>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <button onClick={loadDashboard} style={{ padding: '6px 12px' }}>
+        <div className="header-actions">
+          <button type="button" className="button-secondary" onClick={() => void loadDashboard()}>
             Làm mới
           </button>
+          <Link className="button button-primary" to="/lab-admin">
+            Điều phối Lab
+          </Link>
         </div>
-      </div>
+      </header>
 
       {errorMsg && (
-        <div
-          style={{
-            padding: 12,
-            background: '#fee2e2',
-            color: '#991b1b',
-            borderRadius: 6,
-            marginBottom: 16,
-          }}
-        >
+        <div className="alert alert-error" role="alert">
           {errorMsg}
         </div>
       )}
 
-      {summary && (
+      {activeTab === 'OVERVIEW' && summary && (
         <>
-          <div
-            className="system-admin-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(4, 1fr)',
-              gap: 16,
-              marginBottom: 24,
-            }}
-          >
-            <div
-              style={{
-                border: '1px solid #cbd5e1',
-                borderRadius: 8,
-                padding: 16,
-                background: '#f8fafc',
-              }}
-            >
-              <h3 style={{ marginTop: 0 }}>1. Trạng thái Hạ tầng</h3>
-              <p>
-                Health: <strong>{summary.health.status}</strong>
-              </p>
-              <p>
-                Chế độ PayOS: <strong>{summary.health.paymentMode}</strong>
-              </p>
-              <p>
-                Uptime: <strong>{summary.health.uptimeSeconds}s</strong>
-              </p>
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <span className="kpi-label">Trạng thái hạ tầng</span>
+              <strong className="kpi-value">{summary.health.status}</strong>
+              <span className="kpi-meta tnum">
+                PayOS: {summary.health.paymentMode} · Uptime {summary.health.uptimeSeconds}s
+              </span>
             </div>
 
-            <div
-              style={{
-                border: '1px solid #cbd5e1',
-                borderRadius: 8,
-                padding: 16,
-                background: '#f8fafc',
-              }}
-            >
-              <h3 style={{ marginTop: 0 }}>2. Pháp nhân Doanh nghiệp</h3>
-              <p>
-                Tổng số DN: <strong>{summary.enterprises.total}</strong>
-              </p>
-              <p>
-                Đã xác thực (VERIFIED):{' '}
-                <strong>{summary.enterprises.verified}</strong>
-              </p>
-              <p>
-                Chờ duyệt:{' '}
-                <strong>{summary.enterprises.pendingVerification}</strong>
-              </p>
+            <div className="kpi-card">
+              <span className="kpi-label">Pháp nhân doanh nghiệp</span>
+              <strong className="kpi-value">
+                {summary.enterprises.verified} / {summary.enterprises.total}
+              </strong>
+              <span className="kpi-meta tnum">
+                Đã xác thực · Chờ duyệt: {summary.enterprises.pendingVerification}
+              </span>
             </div>
 
-            <div
-              style={{
-                border: '1px solid #cbd5e1',
-                borderRadius: 8,
-                padding: 16,
-                background: '#f8fafc',
-              }}
-            >
-              <h3 style={{ marginTop: 0 }}>3. Vòng đời Dự án (A & B)</h3>
-              <p>
-                Tổng số đề xuất/dự án: <strong>{summary.projects.total}</strong>
-              </p>
-              <p>
-                Đang công bố (PUBLISHED):{' '}
-                <strong>{summary.projects.published}</strong>
-              </p>
-              <p>
-                Đã duyệt / Đóng đơn:{' '}
-                <strong>
-                  {summary.projects.approved} /{' '}
-                  {summary.projects.recruitmentClosed}
-                </strong>
-              </p>
+            <div className="kpi-card">
+              <span className="kpi-label">Vòng đời dự án</span>
+              <strong className="kpi-value">{summary.projects.total}</strong>
+              <span className="kpi-meta tnum">
+                Đang công bố: {summary.projects.published} · Đóng đơn:{' '}
+                {summary.projects.recruitmentClosed}
+              </span>
             </div>
 
-            <div
-              style={{
-                border: '1px solid #cbd5e1',
-                borderRadius: 8,
-                padding: 16,
-                background: '#f8fafc',
-              }}
-            >
-              <h3 style={{ marginTop: 0 }}>4. Thanh toán PayOS Sandbox</h3>
-              <p>
-                Đơn PAID / Tổng đơn:{' '}
-                <strong>
-                  {summary.paymentsSandbox.paidOrders} /{' '}
-                  {summary.paymentsSandbox.totalOrders}
-                </strong>
-              </p>
-              <p>
-                Tổng tiền đã đối soát:{' '}
-                <strong>
-                  {summary.paymentsSandbox.totalPaidAmountVnd.toLocaleString(
-                    'vi-VN',
-                  )}{' '}
-                  VNĐ
-                </strong>
-              </p>
+            <div className="kpi-card">
+              <span className="kpi-label">Thanh toán PayOS</span>
+              <strong className="kpi-value">
+                {summary.paymentsSandbox.paidOrders} / {summary.paymentsSandbox.totalOrders}
+              </strong>
+              <span className="kpi-meta tnum">
+                Tổng đã thu:{' '}
+                {summary.paymentsSandbox.totalPaidAmountVnd.toLocaleString('vi-VN')} VNĐ
+              </span>
             </div>
           </div>
 
-          <h3>
-            Nhật ký Bảo mật & Xác thực Hệ thống ({auditLogs.length} sự kiện)
-          </h3>
-          <div className="system-admin-table-scroll">
-            <table
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                border: '1px solid #e2e8f0',
-              }}
-            >
-              <thead>
-                <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
-                  <th style={{ padding: 10, borderBottom: '1px solid #cbd5e1' }}>
-                    Mã Sự kiện
-                  </th>
-                  <th style={{ padding: 10, borderBottom: '1px solid #cbd5e1' }}>
-                    Vai trò (Role)
-                  </th>
-                  <th style={{ padding: 10, borderBottom: '1px solid #cbd5e1' }}>
-                    Hành động
-                  </th>
-                  <th style={{ padding: 10, borderBottom: '1px solid #cbd5e1' }}>
-                    Thời gian
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {auditLogs.slice(-10).map((log) => (
-                  <tr key={log.id}>
-                    <td style={{ padding: 10, borderBottom: '1px solid #e2e8f0' }}>
-                      {log.id}
-                    </td>
-                    <td style={{ padding: 10, borderBottom: '1px solid #e2e8f0' }}>
-                      <strong>{log.actorRole}</strong>
-                    </td>
-                    <td style={{ padding: 10, borderBottom: '1px solid #e2e8f0' }}>
-                      {log.action}
-                    </td>
-                    <td style={{ padding: 10, borderBottom: '1px solid #e2e8f0' }}>
-                      {new Date(log.createdAt).toLocaleString('vi-VN')}
-                    </td>
+          <section className="section-card">
+            <div className="section-card-header">
+              <h2>Nhật ký bảo mật &amp; xác thực ({auditLogs.length} sự kiện)</h2>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã sự kiện</th>
+                    <th>Vai trò</th>
+                    <th>Hành động</th>
+                    <th>Thời gian</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {auditLogs.slice(-15).reverse().map((log) => (
+                    <tr key={log.id}>
+                      <td className="mono-code">{log.id.slice(0, 12)}</td>
+                      <td>
+                        <span className="status-badge badge-info">{log.actorRole}</span>
+                      </td>
+                      <td>
+                        <strong>{log.action}</strong>
+                      </td>
+                      <td className="tnum">
+                        {new Date(log.createdAt).toLocaleString('vi-VN')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </>
       )}
-    </div>
+
+      {activeTab === 'GOVERNANCE' && <SystemGovernancePanel />}
+
+      {activeTab === 'OPERATIONS' && (
+        <div className="page-stack" style={{ margin: 0, width: '100%' }}>
+          <div className="ops-panel-host">
+            <ProductionReadinessChecklistPanel />
+          </div>
+        </div>
+      )}
+    </main>
   );
 };

@@ -93,7 +93,19 @@ export class TasksService {
   async getMyTasks(user: JwtPayload) {
     const team = await this.teamsService.getMyTeamEntity(user.sub);
     const tasks = await this.taskRepository.findByTeam(team.id);
-    return Promise.all(tasks.map((task) => this.presentTask(task)));
+    const isLeader = team.members.some(
+      (member) => member.userId === user.sub && member.role === 'LEADER',
+    );
+    const visibleTasks = isLeader
+      ? tasks
+      : tasks.filter(
+          (task) =>
+            !task.assignmentType ||
+            task.status === 'PLANNED' ||
+            task.assignmentType === 'TEAM' ||
+            task.assignedUserId === user.sub,
+        );
+    return Promise.all(visibleTasks.map((task) => this.presentTask(task)));
   }
 
   async assertCanAccessTaskFiles(

@@ -41,10 +41,36 @@ interface ChangeRequestItem {
   createdAt: string;
 }
 
+const projectStatusBadge = (status: ProjectStatus): { label: string; cls: string } => {
+  const map: Partial<Record<ProjectStatus, { label: string; cls: string }>> = {
+    [ProjectStatus.DRAFT]: { label: 'Bản nháp', cls: 'badge-neutral' },
+    [ProjectStatus.SUBMITTED]: { label: 'Chờ Lab duyệt', cls: 'badge-info' },
+    [ProjectStatus.CHANGES_REQUESTED]: { label: 'Cần bổ sung', cls: 'badge-warning' },
+    [ProjectStatus.APPROVED]: { label: 'Đã phê duyệt', cls: 'badge-success' },
+    [ProjectStatus.PUBLISHED]: { label: 'Đang tuyển SV', cls: 'badge-success' },
+    [ProjectStatus.UNPUBLISHED]: { label: 'Tạm ẩn', cls: 'badge-neutral' },
+    [ProjectStatus.RECRUITMENT_CLOSED]: { label: 'Đã đóng tuyển', cls: 'badge-info' },
+    [ProjectStatus.IN_PROGRESS]: { label: 'Đang triển khai', cls: 'badge-info' },
+    [ProjectStatus.COMPLETED]: { label: 'Hoàn thành', cls: 'badge-success' },
+    [ProjectStatus.REJECTED]: { label: 'Từ chối', cls: 'badge-danger' },
+    [ProjectStatus.CANCELLED]: { label: 'Đã hủy', cls: 'badge-danger' },
+  };
+  return map[status] ?? { label: status, cls: 'badge-neutral' };
+};
+
+const changeRequestBadge = (status: ChangeRequestItem['status']): { label: string; cls: string } => {
+  if (status === 'APPROVED') return { label: 'Đã duyệt', cls: 'badge-success' };
+  if (status === 'REJECTED') return { label: 'Từ chối', cls: 'badge-danger' };
+  if (status === 'WITHDRAWN') return { label: 'Đã rút', cls: 'badge-neutral' };
+  return { label: 'Chờ duyệt', cls: 'badge-warning' };
+};
+
 export const EnterpriseProposalPage: React.FC = () => {
-  const { user, accessToken } = useAuth();
+  const { accessToken } = useAuth();
+  const [activeTab, setActiveTab] = useState<'PROPOSALS' | 'CHANGE_REQUESTS'>('PROPOSALS');
   const [proposals, setProposals] = useState<ProposalItem[]>([]);
   const [changeRequests, setChangeRequests] = useState<ChangeRequestItem[]>([]);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -57,11 +83,8 @@ export const EnterpriseProposalPage: React.FC = () => {
   const [budgetAmount, setBudgetAmount] = useState(30000000);
   const [requiresInterview, setRequiresInterview] = useState(false);
 
-  // State cho form Yêu cầu Đổi phạm vi / Hủy dự án (REQ-ENT-03 - D11)
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
-  const [requestType, setRequestType] = useState<'SCOPE_CHANGE' | 'CANCEL'>(
-    'SCOPE_CHANGE',
-  );
+  const [requestType, setRequestType] = useState<'SCOPE_CHANGE' | 'CANCEL'>('SCOPE_CHANGE');
   const [crReason, setCrReason] = useState('');
   const [crImpact, setCrImpact] = useState('');
   const [proposedDeliverables, setProposedDeliverables] = useState('');
@@ -157,8 +180,8 @@ export const EnterpriseProposalPage: React.FC = () => {
 
       setStatusMsg(
         editingId
-          ? `Đã cập nhật bản nháp ${body.code} thành công!`
-          : `Đã tạo bản nháp đề xuất ${body.code} (DRAFT)!`,
+          ? `Đã cập nhật đề xuất ${body.code} thành công.`
+          : `Đã tạo bản nháp đề xuất ${body.code}.`,
       );
       resetForm();
       await loadData();
@@ -174,20 +197,15 @@ export const EnterpriseProposalPage: React.FC = () => {
     setErrorMsg(null);
     setLoading(true);
     try {
-      const res = await fetch(
-        `${API_BASE}/projects/proposals/${id}/submit`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${accessToken}` },
-        },
-      );
+      const res = await fetch(`${API_BASE}/projects/proposals/${id}/submit`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
       const body = await res.json();
       if (!res.ok) {
         throw new Error(body.message || 'Gửi duyệt đề xuất thất bại');
       }
-      setStatusMsg(
-        `Đề xuất ${body.code} đã được gửi sang Hàng đợi Xét duyệt của Lab (SUBMITTED)!`,
-      );
+      setStatusMsg(`Đề xuất ${body.code} đã được gửi tới Lab Admin để xét duyệt.`);
       await loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể gửi duyệt');
@@ -236,9 +254,7 @@ export const EnterpriseProposalPage: React.FC = () => {
         throw new Error(body.message || 'Không thể gửi yêu cầu thay đổi/hủy');
       }
 
-      setStatusMsg(
-        `Đã gửi yêu cầu ${body.code} (${body.requestType}) sang Lab Admin chờ phê duyệt!`,
-      );
+      setStatusMsg(`Đã gửi yêu cầu ${body.code} tới Lab Admin chờ xét duyệt.`);
       setCrReason('');
       setCrImpact('');
       setProposedDeliverables('');
@@ -265,7 +281,7 @@ export const EnterpriseProposalPage: React.FC = () => {
       setErrorMsg(body.message || 'Không thể rút yêu cầu.');
       return;
     }
-    setStatusMsg(`Đã rút lại yêu cầu ${body.code} (WITHDRAWN).`);
+    setStatusMsg(`Đã rút lại yêu cầu ${body.code}.`);
     await loadData();
   };
 
@@ -281,422 +297,517 @@ export const EnterpriseProposalPage: React.FC = () => {
     setDurationWeeks(item.durationWeeks);
     setBudgetAmount(item.budgetAmount);
     setRequiresInterview(item.requiresInterview);
+    setActiveTab('PROPOSALS');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const publishedOrActiveCount = proposals.filter((p) =>
+    [ProjectStatus.PUBLISHED, ProjectStatus.IN_PROGRESS, ProjectStatus.RECRUITMENT_CLOSED].includes(
+      p.status,
+    ),
+  ).length;
+
   return (
-    <div style={{ maxWidth: 920, margin: '32px auto', padding: 24 }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
-        <h1>Quản lý đề xuất dự án</h1>
+    <main className="page-stack">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Quản trị dự án doanh nghiệp</p>
+          <h1>Đề xuất &amp; Yêu cầu thay đổi</h1>
+        </div>
+        <div className="header-actions">
+          <Link className="button button-outline" to="/finance">
+            Thanh toán &amp; Ký quỹ PayOS
+          </Link>
+        </div>
+      </header>
+
+      <div className="kpi-grid kpi-grid-3">
+        <div className="kpi-card">
+          <span className="kpi-label">Tổng đề xuất của doanh nghiệp</span>
+          <strong className="kpi-value">{proposals.length}</strong>
+          <span className="kpi-meta">Bao gồm bản nháp, chờ duyệt và đã duyệt</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Đang công bố / triển khai</span>
+          <strong className="kpi-value">{publishedOrActiveCount}</strong>
+          <span className="kpi-meta">Sẵn sàng tuyển sinh viên và ký quỹ cột mốc</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Yêu cầu thay đổi / hủy</span>
+          <strong className="kpi-value">{changeRequests.length}</strong>
+          <span className="kpi-meta">
+            Đang chờ duyệt:{' '}
+            {changeRequests.filter((cr) => cr.status === 'PENDING_APPROVAL').length}
+          </span>
+        </div>
+      </div>
+
+      <div className="tab-bar" role="tablist" aria-label="Danh mục đề xuất doanh nghiệp">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'PROPOSALS'}
+          className={`tab-btn ${activeTab === 'PROPOSALS' ? 'active' : ''}`}
+          onClick={() => setActiveTab('PROPOSALS')}
+        >
+          Đề xuất dự án ({proposals.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'CHANGE_REQUESTS'}
+          className={`tab-btn ${activeTab === 'CHANGE_REQUESTS' ? 'active' : ''}`}
+          onClick={() => setActiveTab('CHANGE_REQUESTS')}
+        >
+          Điều chỉnh phạm vi / Hủy dự án ({changeRequests.length})
+        </button>
       </div>
 
       {statusMsg && (
-        <div
-          style={{
-            padding: 10,
-            background: '#dcfce7',
-            color: '#166534',
-            marginBottom: 12,
-          }}
-        >
+        <div className="alert alert-success" role="status">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div
-          style={{
-            padding: 10,
-            background: '#fee2e2',
-            color: '#991b1b',
-            marginBottom: 12,
-          }}
-        >
+        <div className="alert alert-error" role="alert">
           {errorMsg}
         </div>
       )}
 
-      <form
-        onSubmit={handleSaveDraft}
-        style={{
-          display: 'grid',
-          gap: 12,
-          padding: 16,
-          border: '1px solid #cbd5e1',
-          borderRadius: 8,
-          marginBottom: 24,
-        }}
-      >
-        <h3>
-          {editingId
-            ? 'Chỉnh sửa Bản nháp Đề xuất'
-            : '1. Tạo Bản nháp Đề xuất Dự án Mới (DRAFT)'}
-        </h3>
-
-        <label>
-          Tiêu đề dự án *
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-
-        <label>
-          Tóm tắt mục tiêu (Summary) *
-          <input
-            type="text"
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-
-        <label>
-          Mô tả bài toán chi tiết (Description) *
-          <textarea
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-
-        <label>
-          Phạm vi sản phẩm bàn giao (Deliverables) *
-          <textarea
-            rows={2}
-            value={deliverables}
-            onChange={(e) => setDeliverables(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-
-        <label>
-          Kỹ năng / Công nghệ yêu cầu (phân cách bằng dấu phẩy) *
-          <input
-            type="text"
-            value={skillsInput}
-            onChange={(e) => setSkillsInput(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
-
-        <label>
-          <input
-            type="checkbox"
-            checked={requiresInterview}
-            onChange={(e) => setRequiresInterview(e.target.checked)}
-            style={{ marginRight: 8 }}
-          />
-          Yêu cầu phỏng vấn ứng viên trước khi ra quyết định
-        </label>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr 1fr',
-            gap: 12,
-          }}
-        >
-          <label>
-            SV tối thiểu
-            <input
-              type="number"
-              min={1}
-              value={minTeamSize}
-              onChange={(e) => setMinTeamSize(Number(e.target.value))}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            />
-          </label>
-          <label>
-            SV tối đa
-            <input
-              type="number"
-              min={1}
-              value={maxTeamSize}
-              onChange={(e) => setMaxTeamSize(Number(e.target.value))}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            />
-          </label>
-          <label>
-            Thời lượng (tuần)
-            <input
-              type="number"
-              min={1}
-              value={durationWeeks}
-              onChange={(e) => setDurationWeeks(Number(e.target.value))}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            />
-          </label>
-          <label>
-            Ngân sách đóng góp (VNĐ)
-            <input
-              type="number"
-              min={0}
-              step={1000000}
-              value={budgetAmount}
-              onChange={(e) => setBudgetAmount(Number(e.target.value))}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            />
-          </label>
-        </div>
-
-        <div style={{ display: 'flex', gap: 12 }}>
-          <button
-            type="submit"
-            disabled={loading}
-            style={{ padding: '10px 16px', fontWeight: 600 }}
-          >
-            {editingId ? 'Lưu cập nhật bản nháp' : 'Lưu Bản nháp (DRAFT)'}
-          </button>
-          {editingId && (
-            <button
-              type="button"
-              onClick={resetForm}
-              style={{ padding: '10px 16px' }}
-            >
-              Hủy chỉnh sửa
-            </button>
-          )}
-        </div>
-      </form>
-
-      <h3>2. Danh sách Đề xuất & Dự án của Doanh nghiệp ({proposals.length})</h3>
-      {proposals.map((item) => {
-        const isEditable =
-          item.status === ProjectStatus.DRAFT ||
-          item.status === ProjectStatus.CHANGES_REQUESTED;
-        return (
-          <div
-            key={item.id}
-            style={{
-              border: '1px solid #e2e8f0',
-              borderRadius: 8,
-              padding: 16,
-              marginBottom: 12,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <strong>
-                [{item.code}] {item.title}
-              </strong>
-              <span>
-                Trạng thái: <strong>{item.status}</strong>
-              </span>
+      {activeTab === 'PROPOSALS' && (
+        <>
+          <form onSubmit={handleSaveDraft} className="section-card">
+            <div className="section-card-header">
+              <h2>
+                {editingId ? 'Chỉnh sửa bản nháp đề xuất' : 'Tạo đề xuất dự án mới'}
+              </h2>
             </div>
-            <p style={{ margin: '6px 0' }}>{item.summary}</p>
-            <p style={{ margin: '4px 0', fontSize: 14 }}>
-              Deliverables: {item.deliverables} | Kỹ năng:{' '}
-              {item.requiredSkills.join(', ')} | Thời lượng: {item.durationWeeks}{' '}
-              tuần | Ngân sách: {item.budgetAmount.toLocaleString('vi-VN')} VNĐ
-            </p>
-            {item.reviewNote && (
-              <p style={{ color: '#b91c1c' }}>
-                Phản hồi từ Lab Admin: {item.reviewNote}
-              </p>
-            )}
-            {isEditable && (
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button
-                  onClick={() => handleSelectEdit(item)}
-                  style={{ padding: '6px 12px' }}
-                >
-                  Chỉnh sửa nháp
+
+            <div className="form-grid">
+              <div className="form-field form-field-full">
+                <label htmlFor="prop-title">Tiêu đề dự án *</label>
+                <input
+                  id="prop-title"
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ví dụ: Xây dựng cổng quản lý đơn hàng B2B"
+                />
+              </div>
+
+              <div className="form-field form-field-full">
+                <label htmlFor="prop-summary">Tóm tắt mục tiêu *</label>
+                <input
+                  id="prop-summary"
+                  type="text"
+                  required
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  placeholder="Mô tả ngắn gọn mục tiêu dự án trong 1–2 câu"
+                />
+              </div>
+
+              <div className="form-field form-field-full">
+                <label htmlFor="prop-desc">Mô tả bài toán &amp; bối cảnh *</label>
+                <textarea
+                  id="prop-desc"
+                  rows={3}
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Chi tiết nghiệp vụ, người dùng mục tiêu, yêu cầu kỹ thuật..."
+                />
+              </div>
+
+              <div className="form-field form-field-full">
+                <label htmlFor="prop-deliv">Sản phẩm bàn giao kỳ vọng (Deliverables) *</label>
+                <textarea
+                  id="prop-deliv"
+                  rows={2}
+                  required
+                  value={deliverables}
+                  onChange={(e) => setDeliverables(e.target.value)}
+                  placeholder="Ví dụ: Mã nguồn Web + API, tài liệu thiết kế DB, báo cáo kiểm thử"
+                />
+              </div>
+
+              <div className="form-field form-field-full">
+                <label htmlFor="prop-skills">Kỹ năng yêu cầu (phân tách bằng dấu phẩy) *</label>
+                <input
+                  id="prop-skills"
+                  type="text"
+                  required
+                  value={skillsInput}
+                  onChange={(e) => setSkillsInput(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="prop-min">Số sinh viên tối thiểu</label>
+                <input
+                  id="prop-min"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={minTeamSize}
+                  onChange={(e) => setMinTeamSize(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="prop-max">Số sinh viên tối đa</label>
+                <input
+                  id="prop-max"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={maxTeamSize}
+                  onChange={(e) => setMaxTeamSize(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="prop-weeks">Thời lượng (tuần)</label>
+                <input
+                  id="prop-weeks"
+                  type="number"
+                  min={2}
+                  max={52}
+                  value={durationWeeks}
+                  onChange={(e) => setDurationWeeks(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="prop-budget">Ngân sách dự kiến (VNĐ)</label>
+                <input
+                  id="prop-budget"
+                  type="number"
+                  min={1000000}
+                  step={500000}
+                  value={budgetAmount}
+                  onChange={(e) => setBudgetAmount(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="form-field form-field-full">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={requiresInterview}
+                    onChange={(e) => setRequiresInterview(e.target.checked)}
+                    style={{ width: 18, height: 18, minHeight: 18 }}
+                  />
+                  <span>Yêu cầu phỏng vấn đầu vào trước khi nhận vào nhóm</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="action-bar">
+              <button type="submit" className="button-primary" disabled={loading}>
+                {loading
+                  ? 'Đang xử lý...'
+                  : editingId
+                    ? 'Cập nhật bản nháp'
+                    : 'Lưu bản nháp'}
+              </button>
+              {editingId && (
+                <button type="button" className="button-secondary" onClick={resetForm}>
+                  Hủy chỉnh sửa
                 </button>
-                <button
-                  onClick={() => handleSubmitToLab(item.id)}
-                  style={{ padding: '6px 12px', fontWeight: 600 }}
-                >
-                  Gửi Lab xét duyệt (Submit)
-                </button>
+              )}
+            </div>
+          </form>
+
+          <section className="section-card">
+            <div className="section-card-header">
+              <h2>Danh sách đề xuất của bạn ({proposals.length})</h2>
+            </div>
+
+            {proposals.length === 0 ? (
+              <div className="compact-empty">
+                Bạn chưa có đề xuất nào. Hãy điền biểu mẫu ở trên để khởi tạo dự án đầu tiên.
+              </div>
+            ) : (
+              <div className="item-list">
+                {proposals.map((item) => {
+                  const badge = projectStatusBadge(item.status);
+                  const canEdit =
+                    item.status === ProjectStatus.DRAFT ||
+                    item.status === ProjectStatus.CHANGES_REQUESTED;
+                  return (
+                    <article key={item.id} className="item-card item-card-subtle">
+                      <div className="item-card-head">
+                        <div>
+                          <h3 className="item-card-title">
+                            {item.code} — {item.title}
+                          </h3>
+                          <div className="item-card-meta">
+                            <span className="tnum">
+                              Nhóm: {item.minTeamSize}–{item.maxTeamSize} SV
+                            </span>
+                            <span className="tnum">Thời lượng: {item.durationWeeks} tuần</span>
+                            <span className="tnum">
+                              Ngân sách: {item.budgetAmount.toLocaleString('vi-VN')} VNĐ
+                            </span>
+                            {item.requiresInterview && <span>Có phỏng vấn</span>}
+                          </div>
+                        </div>
+                        <span className={`status-badge ${badge.cls}`}>{badge.label}</span>
+                      </div>
+
+                      <p style={{ margin: 0 }}>{item.summary}</p>
+                      <div className="item-card-meta">
+                        <span>Kỹ năng:</span>
+                        {item.requiredSkills.map((sk) => (
+                          <span key={sk} className="status-badge badge-neutral">
+                            {sk}
+                          </span>
+                        ))}
+                      </div>
+
+                      {item.reviewNote && (
+                        <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                          <strong>Phản hồi từ Lab Admin:</strong> {item.reviewNote}
+                        </div>
+                      )}
+
+                      <div className="action-bar" style={{ marginTop: 4 }}>
+                        {canEdit && (
+                          <>
+                            <button
+                              type="button"
+                              className="button-secondary button-sm"
+                              onClick={() => handleSelectEdit(item)}
+                            >
+                              Chỉnh sửa
+                            </button>
+                            <button
+                              type="button"
+                              className="button-primary button-sm"
+                              onClick={() => void handleSubmitToLab(item.id)}
+                              disabled={loading}
+                            >
+                              Gửi Lab xét duyệt
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="button-outline button-sm"
+                          onClick={() => {
+                            setSelectedProjectId(item.id);
+                            setActiveTab('CHANGE_REQUESTS');
+                          }}
+                        >
+                          Yêu cầu đổi phạm vi / hủy
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
-          </div>
-        );
-      })}
+          </section>
+        </>
+      )}
 
-      <form
-        onSubmit={handleCreateChangeRequest}
-        style={{
-          display: 'grid',
-          gap: 12,
-          padding: 16,
-          border: '1px solid #cbd5e1',
-          borderRadius: 8,
-          marginTop: 28,
-          marginBottom: 24,
-          background: '#f8fafc',
-        }}
-      >
-        <h3>
-          3. Gửi Yêu cầu Đổi phạm vi (SCOPE_CHANGE) hoặc Hủy dự án (CANCEL) —
-          Ngày D11 (REQ-ENT-03)
-        </h3>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '2fr 1fr',
-            gap: 12,
-          }}
-        >
-          <label>
-            Chọn dự án cần gửi yêu cầu *
-            <select
-              value={selectedProjectId}
-              onChange={(e) => setSelectedProjectId(e.target.value)}
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            >
-              {proposals.map((p) => (
-                <option key={p.id} value={p.id}>
-                  [{p.code}] {p.title} ({p.status})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Loại yêu cầu *
-            <select
-              value={requestType}
-              onChange={(e) =>
-                setRequestType(e.target.value as 'SCOPE_CHANGE' | 'CANCEL')
-              }
-              style={{ width: '100%', padding: 8, marginTop: 4 }}
-            >
-              <option value="SCOPE_CHANGE">
-                SCOPE_CHANGE (Đổi phạm vi / ngân sách / thời gian)
-              </option>
-              <option value="CANCEL">CANCEL (Xin hủy dự án)</option>
-            </select>
-          </label>
-        </div>
+      {activeTab === 'CHANGE_REQUESTS' && (
+        <>
+          <form onSubmit={handleCreateChangeRequest} className="section-card">
+            <div className="section-card-header">
+              <h2>Gửi yêu cầu thay đổi phạm vi hoặc hủy dự án</h2>
+            </div>
 
-        <label>
-          Lý do yêu cầu thay đổi / hủy (Tối thiểu 15 ký tự) *
-          <input
-            type="text"
-            required
-            placeholder="Ví dụ: Mở rộng thêm phân hệ Mobile App và tăng ngân sách tài trợ thêm 15 triệu VNĐ..."
-            value={crReason}
-            onChange={(e) => setCrReason(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
+            {proposals.length === 0 ? (
+              <div className="compact-empty">
+                Cần có ít nhất 1 dự án đã công bố hoặc đang triển khai để gửi yêu cầu thay đổi.
+              </div>
+            ) : (
+              <>
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label htmlFor="cr-project">Chọn dự án *</label>
+                    <select
+                      id="cr-project"
+                      value={selectedProjectId}
+                      onChange={(e) => setSelectedProjectId(e.target.value)}
+                    >
+                      {proposals.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} — {p.title} ({projectStatusBadge(p.status).label})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-        <label>
-          Đánh giá tác động tới tiến độ / nhóm thực hiện (Tối thiểu 10 ký tự) *
-          <input
-            type="text"
-            required
-            placeholder="Ví dụ: Cần kéo dài thêm 2 tuần ở Sprint cuối và bổ sung 10 triệu VNĐ vào quỹ nhóm..."
-            value={crImpact}
-            onChange={(e) => setCrImpact(e.target.value)}
-            style={{ width: '100%', padding: 8, marginTop: 4 }}
-          />
-        </label>
+                  <div className="form-field">
+                    <label htmlFor="cr-type">Loại yêu cầu *</label>
+                    <select
+                      id="cr-type"
+                      value={requestType}
+                      onChange={(e) =>
+                        setRequestType(e.target.value as 'SCOPE_CHANGE' | 'CANCEL')
+                      }
+                    >
+                      <option value="SCOPE_CHANGE">Điều chỉnh phạm vi / ngân sách / thời lượng</option>
+                      <option value="CANCEL">Đề nghị hủy dự án</option>
+                    </select>
+                  </div>
 
-        {requestType === 'SCOPE_CHANGE' && (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '2fr 1fr 1fr',
-              gap: 12,
-            }}
-          >
-            <label>
-              Deliverables đề xuất mới
-              <input
-                type="text"
-                placeholder="Web Portal + REST API + Mobile App"
-                value={proposedDeliverables}
-                onChange={(e) => setProposedDeliverables(e.target.value)}
-                style={{ width: '100%', padding: 8, marginTop: 4 }}
-              />
-            </label>
-            <label>
-              Ngân sách mới (VNĐ)
-              <input
-                type="number"
-                min={1000000}
-                step={1000000}
-                value={proposedBudget}
-                onChange={(e) => setProposedBudget(Number(e.target.value))}
-                style={{ width: '100%', padding: 8, marginTop: 4 }}
-              />
-            </label>
-            <label>
-              Thời lượng mới (tuần)
-              <input
-                type="number"
-                min={1}
-                value={proposedWeeks}
-                onChange={(e) => setProposedWeeks(Number(e.target.value))}
-                style={{ width: '100%', padding: 8, marginTop: 4 }}
-              />
-            </label>
-          </div>
-        )}
+                  <div className="form-field form-field-full">
+                    <label htmlFor="cr-reason">Lý do đề xuất thay đổi *</label>
+                    <textarea
+                      id="cr-reason"
+                      rows={2}
+                      required
+                      value={crReason}
+                      onChange={(e) => setCrReason(e.target.value)}
+                      placeholder="Nêu rõ lý do nghiệp vụ hoặc bối cảnh phát sinh..."
+                    />
+                  </div>
 
-        <div>
-          <button
-            type="submit"
-            disabled={loading || proposals.length === 0}
-            style={{ padding: '10px 16px', fontWeight: 600 }}
-          >
-            Gửi Yêu cầu sang Lab Admin
-          </button>
-        </div>
-      </form>
+                  <div className="form-field form-field-full">
+                    <label htmlFor="cr-impact">Đánh giá tác động tới tiến độ &amp; nhóm sinh viên *</label>
+                    <textarea
+                      id="cr-impact"
+                      rows={2}
+                      required
+                      value={crImpact}
+                      onChange={(e) => setCrImpact(e.target.value)}
+                      placeholder="Nêu rõ ảnh hưởng đến milestone, khối lượng công việc và kế hoạch nghiệm thu..."
+                    />
+                  </div>
 
-      <h3>
-        4. Lịch sử Yêu cầu Đổi phạm vi / Hủy dự án của Doanh nghiệp (
-        {changeRequests.length})
-      </h3>
-      {changeRequests.map((cr) => (
-        <div
-          key={cr.id}
-          style={{
-            border: '1px solid #cbd5e1',
-            borderRadius: 8,
-            padding: 14,
-            marginBottom: 10,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <strong>
-              [{cr.code}] Dự án {cr.projectCode}: {cr.requestType}
-            </strong>
-            <span>
-              Trạng thái: <strong>{cr.status}</strong>
-            </span>
-          </div>
-          <p style={{ margin: '6px 0', fontSize: 14 }}>
-            Lý do: {cr.reason} | Tác động: {cr.impactSummary}
-          </p>
-          {cr.reviewNote && (
-            <p style={{ margin: '4px 0', fontSize: 14, color: '#0369a1' }}>
-              Quyết định của Lab Admin: {cr.reviewNote}{' '}
-              {cr.financialSettlementNote
-                ? `(${cr.financialSettlementNote})`
-                : ''}
-            </p>
-          )}
-          {cr.status === 'PENDING_APPROVAL' && (
-            <button
-              onClick={() => handleWithdrawChangeRequest(cr.id)}
-              style={{ padding: '6px 12px', marginTop: 6 }}
-            >
-              Rút lại yêu cầu (Withdraw)
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
+                  {requestType === 'SCOPE_CHANGE' && (
+                    <>
+                      <div className="form-field form-field-full">
+                        <label htmlFor="cr-deliv">Sản phẩm bàn giao cập nhật (nếu có)</label>
+                        <input
+                          id="cr-deliv"
+                          type="text"
+                          value={proposedDeliverables}
+                          onChange={(e) => setProposedDeliverables(e.target.value)}
+                          placeholder="Để trống nếu giữ nguyên deliverables hiện tại"
+                        />
+                      </div>
+
+                      <div className="form-field">
+                        <label htmlFor="cr-budget">Ngân sách đề xuất mới (VNĐ)</label>
+                        <input
+                          id="cr-budget"
+                          type="number"
+                          min={1000000}
+                          step={500000}
+                          value={proposedBudget}
+                          onChange={(e) => setProposedBudget(Number(e.target.value))}
+                        />
+                      </div>
+
+                      <div className="form-field">
+                        <label htmlFor="cr-weeks">Thời lượng mới (tuần)</label>
+                        <input
+                          id="cr-weeks"
+                          type="number"
+                          min={2}
+                          max={52}
+                          value={proposedWeeks}
+                          onChange={(e) => setProposedWeeks(Number(e.target.value))}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="action-bar">
+                  <button
+                    type="submit"
+                    className={requestType === 'CANCEL' ? 'button-danger' : 'button-primary'}
+                    disabled={loading}
+                  >
+                    {loading
+                      ? 'Đang gửi...'
+                      : requestType === 'CANCEL'
+                        ? 'Gửi đề nghị hủy dự án'
+                        : 'Gửi yêu cầu điều chỉnh phạm vi'}
+                  </button>
+                </div>
+              </>
+            )}
+          </form>
+
+          <section className="section-card">
+            <div className="section-card-header">
+              <h2>Lịch sử yêu cầu thay đổi ({changeRequests.length})</h2>
+            </div>
+
+            {changeRequests.length === 0 ? (
+              <div className="compact-empty">Chưa có yêu cầu thay đổi hay hủy dự án nào.</div>
+            ) : (
+              <div className="item-list">
+                {changeRequests.map((cr) => {
+                  const badge = changeRequestBadge(cr.status);
+                  return (
+                    <article key={cr.id} className="item-card item-card-subtle">
+                      <div className="item-card-head">
+                        <div>
+                          <h3 className="item-card-title">
+                            {cr.code} — {cr.projectCode} ({cr.projectTitle})
+                          </h3>
+                          <div className="item-card-meta">
+                            <span>
+                              Loại:{' '}
+                              <strong>
+                                {cr.requestType === 'SCOPE_CHANGE'
+                                  ? 'Điều chỉnh phạm vi'
+                                  : 'Hủy dự án'}
+                              </strong>
+                            </span>
+                            <span className="tnum">
+                              Ngày tạo: {new Date(cr.createdAt).toLocaleDateString('vi-VN')}
+                            </span>
+                          </div>
+                        </div>
+                        <span className={`status-badge ${badge.cls}`}>{badge.label}</span>
+                      </div>
+
+                      <div className="kv-grid">
+                        <div className="kv-item">
+                          <span>Lý do</span>
+                          <strong>{cr.reason}</strong>
+                        </div>
+                        <div className="kv-item">
+                          <span>Ảnh hưởng</span>
+                          <strong>{cr.impactSummary}</strong>
+                        </div>
+                      </div>
+
+                      {cr.reviewNote && (
+                        <div className="alert alert-info" style={{ marginBottom: 0 }}>
+                          <strong>Phản hồi của Lab:</strong> {cr.reviewNote}
+                        </div>
+                      )}
+
+                      {cr.status === 'PENDING_APPROVAL' && (
+                        <div className="action-bar" style={{ marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="button-secondary button-sm"
+                            onClick={() => void handleWithdrawChangeRequest(cr.id)}
+                          >
+                            Rút lại yêu cầu
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </main>
   );
 };

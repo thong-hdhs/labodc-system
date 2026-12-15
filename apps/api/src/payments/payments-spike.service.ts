@@ -98,9 +98,11 @@ export class PaymentsSpikeService {
     const orderCode = await this.nextOrderCode();
     const returnUrl =
       dto.returnUrl?.trim() ||
+      process.env.PAYOS_RETURN_URL?.trim() ||
       'http://localhost:5173/finance/payos-spike?status=return';
     const cancelUrl =
       dto.cancelUrl?.trim() ||
+      process.env.PAYOS_CANCEL_URL?.trim() ||
       'http://localhost:5173/finance/payos-spike?status=cancel';
     const description = (
       dto.description?.trim() || `LABODC ${project.code} ${dto.milestoneName}`
@@ -114,8 +116,45 @@ export class PaymentsSpikeService {
       returnUrl,
     });
 
-    const checkoutUrl = `https://sandbox.payos.vn/web/checkout/${orderCode}`;
-    const qrCode = `00020101021238570010A000000727012700069704220113LABODC${orderCode}0208QRIBFTTA5303704540${dto.amount}5802VN6304`;
+    let checkoutUrl = `https://sandbox.payos.vn/web/checkout/${orderCode}`;
+    let qrCode = `00020101021238570010A000000727012700069704220113LABODC${orderCode}0208QRIBFTTA5303704540${dto.amount}5802VN6304`;
+
+    const mode = this.getPaymentMode();
+    const clientId = process.env.PAYOS_CLIENT_ID?.trim();
+    const apiKey = process.env.PAYOS_API_KEY?.trim();
+    if (mode === 'PRODUCTION' && clientId && apiKey) {
+      const baseUrl = (
+        process.env.PAYOS_BASE_URL?.trim() || 'https://api-merchant.payos.vn'
+      ).replace(/\/$/, '');
+      const payosResponse = await fetch(`${baseUrl}/v2/payment-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-client-id': clientId,
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          orderCode,
+          amount: dto.amount,
+          description,
+          returnUrl,
+          cancelUrl,
+          signature,
+        }),
+      });
+      const payosJson = (await payosResponse.json().catch(() => null)) as {
+        code?: string;
+        desc?: string;
+        data?: { checkoutUrl?: string; qrCode?: string };
+      } | null;
+      if (!payosResponse.ok || payosJson?.code !== '00' || !payosJson?.data?.checkoutUrl) {
+        throw new BadRequestException(
+          `PayOS API từ chối khởi tạo giao dịch: ${payosJson?.desc || payosResponse.statusText}`,
+        );
+      }
+      checkoutUrl = payosJson.data.checkoutUrl;
+      qrCode = payosJson.data.qrCode || qrCode;
+    }
 
     if (!this.orderRepo) {
       const now = new Date().toISOString();

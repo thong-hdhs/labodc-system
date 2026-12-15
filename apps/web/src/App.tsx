@@ -1,7 +1,7 @@
 import { SystemAdminDashboardPage } from './features/system-admin/SystemAdminDashboardPage';
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './core/auth/AuthContext';
+import { BrowserRouter, Routes, Route, Navigate, Link, useNavigate } from 'react-router-dom';
+import { AuthProvider, getHomePathForRole, useAuth } from './core/auth/AuthContext';
 import { ProtectedRoute } from './core/auth/ProtectedRoute';
 import { LoginPage } from './core/auth/LoginPage';
 import { UserRole } from '@labodc/shared-types';
@@ -53,7 +53,8 @@ export const App: React.FC = () => {
               />
             }
           >
-            <Route path="/finance/payos-spike" element={<PayosSandboxSpikePage />} />
+            <Route path="/finance" element={<PayosSandboxSpikePage />} />
+            <Route path="/finance/payos-spike" element={<Navigate replace to="/finance" />} />
           </Route>
           <Route
             element={
@@ -76,7 +77,7 @@ export const App: React.FC = () => {
             <Route path="/mentor/teams" element={<MentorTeamsPage />} />
             <Route path="/mentor/reports" element={<ProgressReportsPage />} />
           </Route>
-          <Route path="/403-forbidden" element={<div>403 - Bạn không có quyền truy cập trang này</div>} />
+          <Route path="/403-forbidden" element={<ForbiddenPage />} />
           <Route path="*" element={<Navigate replace to="/login" />} />
         </Routes>
       </BrowserRouter>
@@ -85,3 +86,44 @@ export const App: React.FC = () => {
 };
 
 export default App;
+
+const ForbiddenPage: React.FC = () => {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const homePath = user ? getHomePathForRole(user.role) : '/login';
+
+  const handleLogoutRedirect = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  return (
+    <main className="forbidden-shell">
+      <section className="forbidden-card" aria-labelledby="forbidden-title">
+        <div className="forbidden-code" aria-hidden="true">
+          403
+        </div>
+        <h1 id="forbidden-title" style={{ margin: 0, fontSize: 24 }}>
+          Không có quyền truy cập
+        </h1>
+        <p style={{ margin: 0, color: 'var(--muted)' }}>
+          Tài khoản hiện tại không được phân quyền mở khu vực này. Vui lòng quay về bảng điều khiển của bạn hoặc đổi tài khoản phù hợp.
+        </p>
+        <div className="action-bar" style={{ justifyContent: 'center', marginTop: 8 }}>
+          <Link className="button button-primary" to={homePath}>
+            Về trang chính
+          </Link>
+          {user && (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => void handleLogoutRedirect()}
+            >
+              Đăng xuất
+            </button>
+          )}
+        </div>
+      </section>
+    </main>
+  );
+};

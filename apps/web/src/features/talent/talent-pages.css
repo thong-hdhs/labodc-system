@@ -7,16 +7,42 @@
 
 .talent-page nav {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 20px;
+}
+
+.talent-page section {
+  min-width: 0;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-strong);
+  overflow-wrap: anywhere;
+  margin-top: 18px;
+}
+
+.talent-page section > h2,
+.talent-page section > h3 {
+  margin: 0 0 14px;
+}
+
+.talent-page li {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-strong);
+  overflow-wrap: anywhere;
 }
 
 .talent-page form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   align-items: end;
-  gap: 12px;
+  gap: 14px 16px;
+  padding: 18px 20px;
   margin-bottom: 20px;
 }
 
@@ -32,8 +58,12 @@
 }
 
 .talent-page button {
-  min-height: 44px;
+  min-height: 42px;
   padding: 8px 14px;
+}
+.talent-page button.button-sm {
+  min-height: 36px;
+  padding: 6px 12px;
 }
 
 .talent-page ul {
@@ -42,15 +72,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.talent-page li,
-.talent-page section {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  overflow-wrap: anywhere;
 }
 
 .talent-page li button + button {

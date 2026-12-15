@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { UserRole } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
 
@@ -23,28 +24,61 @@ interface TransparencyReport {
   };
 }
 
+interface ClosureDossier {
+  dossierCode: string;
+  projectCode: string;
+  projectTitle: string;
+  satisfactionScore: number;
+  wouldSponsorAgain: boolean;
+  feedbackSummary: string;
+  signedOffAt: string;
+}
+
 export const FinancialClosureAndTransparencyPanel: React.FC<{
   defaultProjectId?: string;
-}> = ({ defaultProjectId = 'proj-1' }) => {
-  const { accessToken } = useAuth();
+}> = ({ defaultProjectId = '' }) => {
+  const { user, accessToken } = useAuth();
   const [projectId, setProjectId] = useState(defaultProjectId);
   const [satisfactionScore, setSatisfactionScore] = useState(5);
+  const [wouldSponsorAgain, setWouldSponsorAgain] = useState(true);
   const [feedbackSummary, setFeedbackSummary] = useState(
-    'Nhóm sinh viên và Mentor bàn giao sản phẩm đúng tiến độ, chất lượng vượt kỳ vọng của doanh nghiệp.',
+    'Nhóm sinh viên và Mentor bàn giao sản phẩm đúng tiến độ, chất lượng đạt yêu cầu của doanh nghiệp.',
   );
+  const [dossier, setDossier] = useState<ClosureDossier | null>(null);
   const [report, setReport] = useState<TransparencyReport | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (defaultProjectId) {
+      setProjectId(defaultProjectId);
+    }
+  }, [defaultProjectId]);
+
+  const loadExistingDossier = async (targetId = projectId) => {
+    if (!accessToken || !targetId) return;
+    const res = await fetch(`${API_BASE}/payments/projects/${targetId}/closure-dossier`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.ok) {
+      setDossier(await res.json());
+    } else {
+      setDossier(null);
+    }
+  };
+
+  useEffect(() => {
+    if (accessToken && projectId) {
+      void loadExistingDossier(projectId);
+    }
+  }, [accessToken, projectId]);
+
   const loadTransparencyReport = async () => {
     if (!accessToken) return;
     setErrorMsg(null);
-    const res = await fetch(
-      `${API_BASE}/payments/lab-fund/transparency-report`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      },
-    );
+    const res = await fetch(`${API_BASE}/payments/lab-fund/transparency-report`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
     const body = await res.json();
     if (!res.ok) {
       setErrorMsg(body.message || 'Không thể tải Báo cáo Minh bạch Quỹ Lab 10%.');
@@ -55,24 +89,22 @@ export const FinancialClosureAndTransparencyPanel: React.FC<{
 
   const handleSignClosureDossier = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!projectId) return;
     setStatusMsg(null);
     setErrorMsg(null);
 
-    const res = await fetch(
-      `${API_BASE}/payments/projects/${projectId}/closure-dossier`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          satisfactionScore: Number(satisfactionScore),
-          wouldSponsorAgain: true,
-          feedbackSummary,
-        }),
+    const res = await fetch(`${API_BASE}/payments/projects/${projectId}/closure-dossier`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
       },
-    );
+      body: JSON.stringify({
+        satisfactionScore: Number(satisfactionScore),
+        wouldSponsorAgain,
+        feedbackSummary,
+      }),
+    });
 
     const body = await res.json();
     if (!res.ok) {
@@ -80,99 +112,150 @@ export const FinancialClosureAndTransparencyPanel: React.FC<{
       return;
     }
 
+    setDossier(body);
     setStatusMsg(
-      `Đã ký Hồ sơ Nghiệm thu Đóng Dự án #${body.dossierCode} (Điểm hài lòng: ${body.satisfactionScore}/5)!`,
+      `Đã ký Hồ sơ Nghiệm thu Đóng Dự án #${body.dossierCode} (${body.satisfactionScore}/5).`,
     );
-    await loadTransparencyReport();
+    if (user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN) {
+      await loadTransparencyReport();
+    }
   };
 
+  const isAdmin =
+    user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN;
+
   return (
-    <section
-      style={{
-        marginTop: 24,
-        padding: 16,
-        border: '1px solid #cbd5e1',
-        borderRadius: 8,
-        background: '#f8fafc',
-      }}
-    >
-      <h2>
-        Hồ sơ đóng dự án & minh bạch quỹ Lab
-      </h2>
+    <section className="section-card">
+      <div className="section-card-header">
+        <h2>Hồ sơ đóng dự án &amp; Minh bạch Quỹ Lab 10%</h2>
+      </div>
 
       {statusMsg && (
-        <div style={{ padding: 10, background: '#dcfce7', color: '#166534', marginBottom: 12 }}>
+        <div className="alert alert-success" role="status">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div style={{ padding: 10, background: '#fee2e2', color: '#991b1b', marginBottom: 12 }}>
+        <div className="alert alert-error" role="alert">
           {errorMsg}
         </div>
       )}
 
-      <form onSubmit={handleSignClosureDossier} style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10, alignItems: 'end' }}>
-          <label>
-            Mã Dự án (Project ID)
+      <form
+        onSubmit={handleSignClosureDossier}
+        style={{ border: 0, boxShadow: 'none', padding: 0 }}
+      >
+        <div className="form-grid">
+          <div className="form-field">
+            <label htmlFor="closure-score">Điểm hài lòng Doanh nghiệp (1–5)</label>
             <input
-              type="text"
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              style={{ width: '100%', padding: 6 }}
-            />
-          </label>
-          <label>
-            Điểm hài lòng Doanh nghiệp (1–5)
-            <input
+              id="closure-score"
               type="number"
               min={1}
               max={5}
               value={satisfactionScore}
               onChange={(e) => setSatisfactionScore(Number(e.target.value))}
-              style={{ width: '100%', padding: 6 }}
             />
-          </label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="submit" style={{ padding: '8px 12px', fontWeight: 600 }}>
-              Ký Hồ sơ Đóng Dự án
-            </button>
-            <button type="button" onClick={loadTransparencyReport} style={{ padding: '8px 12px' }}>
-              Tải Báo cáo Quỹ Lab 10%
-            </button>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="closure-sponsor">Sẵn sàng đồng hành tiếp cùng Lab</label>
+            <select
+              id="closure-sponsor"
+              value={wouldSponsorAgain ? 'YES' : 'NO'}
+              onChange={(e) => setWouldSponsorAgain(e.target.value === 'YES')}
+            >
+              <option value="YES">Có — Tiếp tục hợp tác dự án mới</option>
+              <option value="NO">Chưa có kế hoạch ngay</option>
+            </select>
+          </div>
+
+          <div className="form-field form-field-full">
+            <label htmlFor="closure-feedback">Nhận xét nghiệm thu tổng kết *</label>
+            <textarea
+              id="closure-feedback"
+              rows={2}
+              value={feedbackSummary}
+              onChange={(e) => setFeedbackSummary(e.target.value)}
+            />
           </div>
         </div>
-        <label>
-          Nhận xét nghiệm thu tổng kết của Doanh nghiệp
-          <input
-            type="text"
-            value={feedbackSummary}
-            onChange={(e) => setFeedbackSummary(e.target.value)}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
+
+        <div className="action-bar">
+          <button type="submit" className="button-primary" disabled={!projectId}>
+            Ký hồ sơ đóng dự án
+          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => void loadTransparencyReport()}
+            >
+              Xem báo cáo Quỹ Lab 10%
+            </button>
+          )}
+        </div>
       </form>
 
+      {dossier && (
+        <div className="item-card item-card-subtle" style={{ marginTop: 20 }}>
+          <div className="item-card-head">
+            <div>
+              <h3 className="item-card-title">
+                Hồ sơ Đóng Dự án #{dossier.dossierCode} — {dossier.projectCode}
+              </h3>
+              <div className="item-card-meta">
+                <span>Đánh giá: {dossier.satisfactionScore}/5</span>
+                <span>
+                  Ngày ký: {new Date(dossier.signedOffAt).toLocaleString('vi-VN')}
+                </span>
+              </div>
+            </div>
+            <span className="status-badge badge-success">Đã hoàn tất đóng dự án</span>
+          </div>
+          <p style={{ margin: 0 }}>{dossier.feedbackSummary}</p>
+        </div>
+      )}
+
       {report && (
-        <div style={{ border: '1px solid #94a3b8', borderRadius: 6, padding: 14, background: '#fff' }}>
-          <h4>Báo cáo Minh bạch Quỹ Vận hành LabOdc 10% ({report.reportCode})</h4>
-          <p style={{ margin: '4px 0', fontSize: 14 }}>
-            Tổng thu Quỹ Lab 10%:{' '}
-            <strong>
-              {report.labFundSummary.totalLabFund10CollectedVnd.toLocaleString('vi-VN')} VNĐ
-            </strong>{' '}
-            (Phần dư làm tròn: {report.labFundSummary.totalRemainderAbsorbedVnd} VNĐ) | Tổng giải
-            ngân toàn hệ thống:{' '}
-            <strong>
-              {report.labFundSummary.totalGrossDisbursedVnd.toLocaleString('vi-VN')} VNĐ
-            </strong>{' '}
-            | Bất biến Sổ cái: <strong>{report.labFundSummary.invariantHold ? 'PASS' : 'FAIL'}</strong>
-          </p>
-          <p style={{ margin: '4px 0', fontSize: 14 }}>
-            Hồ sơ đã đóng: <strong>{report.closureGovernance.totalClosedDossiers}</strong> | Điểm
-            hài lòng TB: <strong>{report.closureGovernance.averageSatisfactionScore}/5</strong> | Tỷ
-            lệ tài trợ lại: <strong>{report.closureGovernance.wouldSponsorAgainRatePercent}%</strong>
-          </p>
+        <div className="item-card item-card-subtle" style={{ marginTop: 18 }}>
+          <div className="item-card-head">
+            <h3 className="item-card-title">Báo cáo Minh bạch Quỹ Vận hành Lab (10%)</h3>
+            <span
+              className={`status-badge ${
+                report.labFundSummary.invariantHold ? 'badge-success' : 'badge-danger'
+              }`}
+            >
+              Sổ cái: {report.labFundSummary.invariantHold ? 'Cân bằng 100%' : 'Cần kiểm tra'}
+            </span>
+          </div>
+          <div className="kv-grid">
+            <div className="kv-item">
+              <span>Tổng thu Quỹ Lab 10%</span>
+              <strong className="tnum">
+                {report.labFundSummary.totalLabFund10CollectedVnd.toLocaleString('vi-VN')} VNĐ
+              </strong>
+            </div>
+            <div className="kv-item">
+              <span>Tổng giải ngân toàn hệ thống</span>
+              <strong className="tnum">
+                {report.labFundSummary.totalGrossDisbursedVnd.toLocaleString('vi-VN')} VNĐ
+              </strong>
+            </div>
+            <div className="kv-item">
+              <span>Tranh chấp (Mở / Tổng)</span>
+              <strong className="tnum">
+                {report.disputeGovernance.openDisputes} / {report.disputeGovernance.totalDisputes}
+              </strong>
+            </div>
+            <div className="kv-item">
+              <span>Hài lòng TB / Tỷ lệ quay lại</span>
+              <strong className="tnum">
+                {report.closureGovernance.averageSatisfactionScore}/5 —{' '}
+                {report.closureGovernance.wouldSponsorAgainRatePercent}%
+              </strong>
+            </div>
+          </div>
         </div>
       )}
     </section>

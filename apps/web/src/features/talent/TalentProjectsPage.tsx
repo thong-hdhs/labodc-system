@@ -46,6 +46,8 @@ export const TalentProjectsPage: React.FC = () => {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submittingProjectId, setSubmittingProjectId] = useState<string | null>(null);
+  const [applyingProjectId, setApplyingProjectId] = useState<string | null>(null);
+  const [coverLetter, setCoverLetter] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
@@ -117,12 +119,20 @@ export const TalentProjectsPage: React.FC = () => {
         `${API_BASE}/projects/${encodeURIComponent(projectId)}/applications`,
         {
           method: 'POST',
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            coverLetter: coverLetter.trim() || undefined,
+          }),
         },
       );
       if (!response.ok) throw new Error(await readError(response));
       const application = (await response.json()) as Application;
-      setNotice(`Đã gửi đơn. Trạng thái hiện tại: ${application.status}.`);
+      setNotice(`Đã gửi đơn ứng tuyển thành công. Trạng thái hiện tại: ${application.status}.`);
+      setApplyingProjectId(null);
+      setCoverLetter('');
     } catch (applyError) {
       setError(applyError instanceof Error ? applyError.message : 'Không thể gửi đơn ứng tuyển.');
     } finally {
@@ -168,35 +178,93 @@ export const TalentProjectsPage: React.FC = () => {
                 <p>{project.companyName} · {project.code}</p>
                 <p>{project.summary}</p>
                 <p>Kỹ năng: {project.requiredSkills.join(', ') || 'Chưa nêu'}</p>
-                <button type="button" onClick={() => void viewDetails(project.id)}>
-                  Xem chi tiết
-                </button>
-                <button
-                  type="button"
-                  disabled={submittingProjectId === project.id}
-                  onClick={() => void apply(project.id)}
-                >
-                  {submittingProjectId === project.id ? 'Đang gửi...' : 'Ứng tuyển'}
-                </button>
+                <div className="action-bar" style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => void viewDetails(project.id)}
+                  >
+                    Xem chi tiết
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={submittingProjectId === project.id}
+                    onClick={() => {
+                      setApplyingProjectId((prev) =>
+                        prev === project.id ? null : project.id,
+                      );
+                      setCoverLetter('');
+                    }}
+                  >
+                    {applyingProjectId === project.id ? 'Đóng khung ứng tuyển' : 'Ứng tuyển'}
+                  </button>
+                </div>
+                {applyingProjectId === project.id && (
+                  <form
+                    className="form-grid"
+                    style={{ marginTop: 12, padding: 14, borderRadius: 12, background: '#fbfaf6', border: '1px solid var(--line)' }}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void apply(project.id);
+                    }}
+                  >
+                    <label className="form-field form-field-full">
+                      Thư giới thiệu &amp; Link GitHub / Portfolio gửi Mentor
+                      <textarea
+                        rows={3}
+                        maxLength={2000}
+                        placeholder="Giới thiệu ngắn gọn kinh nghiệm, kỹ năng phù hợp với dự án và link GitHub/CV của bạn..."
+                        value={coverLetter}
+                        onChange={(event) => setCoverLetter(event.target.value)}
+                      />
+                    </label>
+                    <div className="form-field-full action-bar" style={{ marginTop: 0 }}>
+                      <button
+                        type="submit"
+                        className="button button-primary"
+                        disabled={submittingProjectId === project.id}
+                      >
+                        {submittingProjectId === project.id ? 'Đang gửi đơn...' : 'Xác nhận gửi đơn ứng tuyển'}
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        onClick={() => {
+                          setApplyingProjectId(null);
+                          setCoverLetter('');
+                        }}
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </form>
+                )}
               </li>
             ))}
           </ul>
-          <nav aria-label="Phân trang dự án">
-            <button
-              type="button"
-              onClick={() => void loadProjects({ keyword, skill }, page - 1)}
-              disabled={loading || page <= 1}
-            >
-              Trang trước
-            </button>
-            <span>Trang {page} / {totalPages}</span>
-            <button
-              type="button"
-              onClick={() => void loadProjects({ keyword, skill }, page + 1)}
-              disabled={loading || page >= totalPages}
-            >
-              Trang sau
-            </button>
+          <nav className="pagination-bar" aria-label="Phân trang dự án">
+            <span>
+              Trang {page} / {totalPages} ({totalItems} dự án)
+            </span>
+            <div className="btn-group">
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                onClick={() => void loadProjects({ keyword, skill }, page - 1)}
+                disabled={loading || page <= 1}
+              >
+                Trang trước
+              </button>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                onClick={() => void loadProjects({ keyword, skill }, page + 1)}
+                disabled={loading || page >= totalPages}
+              >
+                Trang sau
+              </button>
+            </div>
           </nav>
         </>
       )}
@@ -210,7 +278,7 @@ export const TalentProjectsPage: React.FC = () => {
           {selectedProject.deliverables && <p>Đầu ra dự kiến: {selectedProject.deliverables}</p>}
           <p>Quy mô nhóm dự kiến: {selectedProject.minTeamSize}–{selectedProject.maxTeamSize}</p>
           <p>Thời lượng: {selectedProject.durationWeeks} tuần</p>
-          <button type="button" onClick={() => setSelectedProject(null)}>Đóng</button>
+          <button type="button" className="button button-outline button-sm" onClick={() => setSelectedProject(null)}>Đóng</button>
         </section>
       )}
     </main>
