@@ -43,6 +43,7 @@ export class ApplicationRepository {
   async create(
     projectId: string,
     applicantUserId: string,
+    coverLetter?: string | null,
   ): Promise<ApplicationEntity> {
     if (await this.findActive(projectId, applicantUserId)) {
       throw new ConflictException({
@@ -51,6 +52,8 @@ export class ApplicationRepository {
       });
     }
 
+    const normalizedCoverLetter = coverLetter?.trim() || null;
+
     if (!this.appRepo) {
       const now = new Date().toISOString();
       const application: ApplicationEntity = {
@@ -58,6 +61,7 @@ export class ApplicationRepository {
         projectId,
         applicantUserId,
         status: ApplicationStatus.SUBMITTED,
+        coverLetter: normalizedCoverLetter,
         createdAt: now,
         updatedAt: now,
         withdrawnAt: null,
@@ -79,6 +83,7 @@ export class ApplicationRepository {
         projectId,
         applicantUserId,
         status: ApplicationStatus.SUBMITTED,
+        coverLetter: normalizedCoverLetter,
         withdrawnAt: null,
       }),
     );
@@ -376,6 +381,7 @@ export class ApplicationRepository {
       projectId: row.projectId,
       applicantUserId: row.applicantUserId,
       status: row.status,
+      coverLetter: row.coverLetter ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       withdrawnAt: row.withdrawnAt?.toISOString() ?? null,

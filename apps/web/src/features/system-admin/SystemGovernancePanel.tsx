@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { UserRole, UserStatus } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
+import { SystemTemplatesPanel } from './SystemTemplatesPanel';
 
 interface Sprint2ReadinessReport {
   checkpointCode: string;
@@ -387,6 +388,8 @@ export const SystemGovernancePanel: React.FC = () => {
           );
         })()}
       </section>
+
+      <SystemTemplatesPanel />
     </div>
   );
 };

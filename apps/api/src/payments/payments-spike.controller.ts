@@ -67,6 +67,7 @@ export class PaymentsSpikeController {
   @Post('orders/:orderCode/simulate-signed-webhook')
   @HttpCode(HttpStatus.OK)
   async simulateSignedWebhook(
+    @CurrentUser() user: JwtPayload,
     @Param('orderCode') orderCode: string,
     @Body() body?: { reference?: string },
   ) {
@@ -74,6 +75,7 @@ export class PaymentsSpikeController {
       await this.paymentsSpikeService.buildSignedSandboxWebhookPayload(
         this.parsePositiveOrderCode(orderCode),
         body?.reference || 'FT26306999999',
+        user,
       );
     return this.paymentsSpikeService.handlePayosWebhook(signedPayload);
   }

@@ -40,7 +40,11 @@ export class ApplicationsService {
     private readonly talent: TalentService,
   ) {}
 
-  async submit(user: JwtPayload, projectId: string): Promise<ApplicationEntity> {
+  async submit(
+    user: JwtPayload,
+    projectId: string,
+    coverLetter?: string,
+  ): Promise<ApplicationEntity> {
     this.assertTalent(user);
 
     const eligibility = await this.projects.checkRecruitmentEligibility(projectId);
@@ -51,7 +55,15 @@ export class ApplicationsService {
       });
     }
 
-    return this.applications.create(projectId, user.sub);
+    if (coverLetter !== undefined && typeof coverLetter !== 'string') {
+      throw new BadRequestException('Thư giới thiệu (coverLetter) phải là chuỗi văn bản.');
+    }
+    const trimmedCoverLetter = coverLetter?.trim() || null;
+    if (trimmedCoverLetter && trimmedCoverLetter.length > 2000) {
+      throw new BadRequestException('Thư giới thiệu tối đa 2000 ký tự.');
+    }
+
+    return this.applications.create(projectId, user.sub, trimmedCoverLetter);
   }
 
   async listMine(user: JwtPayload): Promise<ApplicationWithProject[]> {

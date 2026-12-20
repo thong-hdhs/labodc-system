@@ -15,6 +15,13 @@ if [ $# -lt 1 ]; then
   exit 1
 fi
 
+if [ -f ".env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+fi
+
 BACKUP_FILE="$1"
 CONTAINER_NAME="${POSTGRES_CONTAINER:-labodc-postgres}"
 DB_USER="${POSTGRES_USER:-labodc}"

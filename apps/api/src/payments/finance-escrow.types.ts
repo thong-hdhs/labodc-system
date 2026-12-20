@@ -13,6 +13,19 @@ export enum LedgerEntryType {
   SPLIT_MENTOR_20 = 'SPLIT_MENTOR_20',
   SPLIT_LAB_10 = 'SPLIT_LAB_10',
   ESCROW_REFUND = 'ESCROW_REFUND',
+  LAB_ADVANCE = 'LAB_ADVANCE',
+  LAB_ADVANCE_RECOVERY = 'LAB_ADVANCE_RECOVERY',
+}
+
+export type LabAdvanceStatus = 'NONE' | 'ADVANCED' | 'RECOVERED';
+
+export interface LabAdvanceMilestoneDto {
+  reasonNote: string;
+}
+
+export interface RecoverLabAdvanceDto {
+  transactionReference?: string;
+  note?: string;
 }
 
 export interface CreateProjectMilestoneDto {
@@ -69,6 +82,10 @@ export interface ProjectMilestoneEntity {
   lastRevisionNote?: string | null;
   refundedAt?: string | null;
   refundReason?: string | null;
+  isLatePayment?: boolean;
+  labAdvanceStatus?: LabAdvanceStatus;
+  labAdvanceAmount?: number;
+  labAdvanceNote?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -133,6 +150,12 @@ export interface GlobalReconciliationSummaryDto {
     totalRemainderAbsorbedByLab: number;
     totalRefundedToEnterprise: number;
     totalEscrowHeldBalance: number;
+    currency: 'VND';
+  };
+  hybridFundTotals?: {
+    totalLabAdvanced: number;
+    totalLabAdvanceRecovered: number;
+    outstandingLabAdvance: number;
     currency: 'VND';
   };
   invariantHold: boolean;

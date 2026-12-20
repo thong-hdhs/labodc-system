@@ -31,7 +31,15 @@ export interface UserEntity {
   fullName: string;
   role: UserRole;
   status: UserStatus;
+  tokenVersion?: number;
 }
+
+export type VerifiedJwtPayload = JwtPayload & {
+  iat?: number;
+  tv?: number;
+  jti?: string;
+  tokenType?: 'access' | 'refresh';
+};
 
 export interface AuditLogEntry {
   id: string;
@@ -62,6 +70,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export class AuthService implements OnModuleInit {
   private users: Map<string, UserEntity> = new Map();
   private revokedUsersAt: Map<string, number> = new Map();
+  private consumedRefreshJtis: Set<string> = new Set();
   private auditLogs: AuditLogEntry[] = [];
 
   constructor(
@@ -75,7 +84,11 @@ export class AuthService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (process.env.SEED_DEFAULT_USERS !== 'false') {
+    const shouldSeed =
+      process.env.NODE_ENV === 'production'
+        ? process.env.SEED_DEFAULT_USERS === 'true'
+        : process.env.SEED_DEFAULT_USERS !== 'false';
+    if (shouldSeed) {
       await this.seedDefaultUsers();
     }
   }
@@ -157,6 +170,7 @@ export class AuthService implements OnModuleInit {
             role: acc.role,
             status: acc.status,
             tokenRevokedAt: null,
+            tokenVersion: 1,
           }),
         ),
       );
@@ -169,6 +183,7 @@ export class AuthService implements OnModuleInit {
       this.users.set(acc.email.toLowerCase(), {
         ...acc,
         passwordHash,
+        tokenVersion: 1,
       });
     }
   }
@@ -177,23 +192,27 @@ export class AuthService implements OnModuleInit {
     input: RegisterUserInput,
     ipAddress?: string,
   ): Promise<AuthTokensResponse> {
-    const email = (input?.email || '').trim().toLowerCase();
+    const email =
+      typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
     const password = typeof input?.password === 'string' ? input.password : '';
-    const fullName = (input?.fullName || '').trim();
+    const fullName =
+      typeof input?.fullName === 'string' ? input.fullName.trim() : '';
     const role = input?.role;
 
     if (!email || !EMAIL_REGEX.test(email) || email.length > 255) {
       throw new BadRequestException('Email không hợp lệ.');
     }
-    if (password.length < 6) {
-      throw new BadRequestException('Mật khẩu phải có tối thiểu 6 ký tự.');
+    if (password.length < 6 || password.length > 72) {
+      throw new BadRequestException(
+        'Mật khẩu phải có từ 6 đến 72 ký tự.',
+      );
     }
-    if (fullName.length < 2) {
-      throw new BadRequestException('Họ tên phải có tối thiểu 2 ký tự.');
+    if (fullName.length < 2 || fullName.length > 160) {
+      throw new BadRequestException('Họ tên phải có từ 2 đến 160 ký tự.');
     }
     if (!SELF_REGISTERABLE_ROLES.has(role)) {
       throw new ForbiddenException(
-        'Chỉ được phép đăng ký vai trò TALENT, TALENT_LEADER, ENTERPRISE hoặc MENTOR.',
+        'Chỉ được phép đăng ký vai trò TALENT, ENTERPRISE hoặc MENTOR.',
       );
     }
 
@@ -214,6 +233,7 @@ export class AuthService implements OnModuleInit {
           role,
           status: UserStatus.ACTIVE,
           tokenRevokedAt: null,
+          tokenVersion: 1,
         }),
       );
       created = {
@@ -223,6 +243,7 @@ export class AuthService implements OnModuleInit {
         fullName: saved.fullName,
         role: saved.role,
         status: saved.status,
+        tokenVersion: saved.tokenVersion ?? 1,
       };
     } else {
       if (this.users.has(email)) {
@@ -235,6 +256,7 @@ export class AuthService implements OnModuleInit {
         fullName,
         role,
         status: UserStatus.ACTIVE,
+        tokenVersion: 1,
       };
       this.users.set(email, created);
     }
@@ -276,7 +298,9 @@ export class AuthService implements OnModuleInit {
     plainPass: string,
     ipAddress?: string,
   ): Promise<AuthTokensResponse> {
-    const normalizedEmail = (email || '').trim().toLowerCase();
+    const normalizedEmail =
+      typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const passwordInput = typeof plainPass === 'string' ? plainPass : '';
     let user: UserEntity | null = null;
 
     if (this.userRepo) {
@@ -291,6 +315,7 @@ export class AuthService implements OnModuleInit {
           fullName: row.fullName,
           role: row.role,
           status: row.status,
+          tokenVersion: row.tokenVersion ?? 1,
         };
       }
     } else {
@@ -298,7 +323,7 @@ export class AuthService implements OnModuleInit {
       user = this.users.get(normalizedEmail) ?? null;
     }
 
-    if (!user || !(await bcrypt.compare(plainPass || '', user.passwordHash))) {
+    if (!user || !(await bcrypt.compare(passwordInput, user.passwordHash))) {
       throw new UnauthorizedException('Email hoặc mật khẩu không chính xác.');
     }
 
@@ -306,12 +331,8 @@ export class AuthService implements OnModuleInit {
       throw new ForbiddenException('Tài khoản đã bị khóa.');
     }
 
-    if (this.userRepo) {
-      await this.userRepo.update({ id: user.id }, { tokenRevokedAt: null });
-    } else {
-      this.revokedUsersAt.delete(user.id);
-    }
-
+    // Không xóa tokenRevokedAt và giữ nguyên tokenVersion hiện tại để các token cũ đã đăng xuất
+    // tiếp tục vô hiệu vĩnh viễn (ngăn lỗ hổng hồi sinh token sau khi đăng nhập lại).
     await this.recordAudit(user.id, user.role, 'USER_LOGIN', 'USER', ipAddress);
     return this.issueTokensForUser(user);
   }
@@ -324,9 +345,9 @@ export class AuthService implements OnModuleInit {
       throw new BadRequestException('refreshToken là bắt buộc.');
     }
 
-    let payload: JwtPayload & { iat?: number };
+    let payload: VerifiedJwtPayload;
     try {
-      payload = await this.jwtService.verifyAsync<JwtPayload & { iat?: number }>(
+      payload = await this.jwtService.verifyAsync<VerifiedJwtPayload>(
         refreshToken.trim(),
         {
           secret: process.env.JWT_REFRESH_SECRET || 'labodc_refresh_secret_d5',
@@ -336,7 +357,23 @@ export class AuthService implements OnModuleInit {
       throw new UnauthorizedException('Refresh token không hợp lệ hoặc đã hết hạn.');
     }
 
-    await this.validateJwtSession(payload);
+    if (payload.tokenType && payload.tokenType !== 'refresh') {
+      throw new UnauthorizedException('Token cung cấp không phải Refresh Token.');
+    }
+
+    if (payload.jti && this.consumedRefreshJtis.has(payload.jti)) {
+      throw new UnauthorizedException('Refresh token đã được sử dụng. Vui lòng đăng nhập lại.');
+    }
+
+    await this.validateJwtSession(payload, 'refresh');
+
+    if (payload.jti) {
+      this.consumedRefreshJtis.add(payload.jti);
+      if (this.consumedRefreshJtis.size > 10000) {
+        const first = this.consumedRefreshJtis.values().next().value;
+        if (first) this.consumedRefreshJtis.delete(first);
+      }
+    }
 
     let currentUser: UserEntity | null = null;
     if (this.userRepo) {
@@ -349,6 +386,7 @@ export class AuthService implements OnModuleInit {
           fullName: row.fullName,
           role: row.role,
           status: row.status,
+          tokenVersion: row.tokenVersion ?? 1,
         };
       }
     } else {
@@ -374,42 +412,90 @@ export class AuthService implements OnModuleInit {
   }
 
   async validateJwtSession(
-    payload: JwtPayload & { iat?: number },
-  ): Promise<void> {
+    payload: VerifiedJwtPayload,
+    expectedTokenType: 'access' | 'refresh' = 'access',
+  ): Promise<AuthUserDto | null> {
+    if (payload.tokenType && payload.tokenType !== expectedTokenType) {
+      throw new UnauthorizedException('Loại token không hợp lệ cho yêu cầu này.');
+    }
+
     const issuedAtMs = (payload.iat ?? 0) * 1000;
 
     if (this.userRepo) {
       const user = await this.userRepo.findOne({ where: { id: payload.sub } });
-      if (user) {
-        if (user.status === UserStatus.LOCKED) {
-          throw new ForbiddenException(
-            'Tài khoản của bạn đã bị khóa bởi System Admin.',
-          );
-        }
-        if (
-          user.tokenRevokedAt &&
-          issuedAtMs < user.tokenRevokedAt.getTime()
-        ) {
-          throw new UnauthorizedException(
-            'Phiên đăng nhập đã hết hiệu lực hoặc đã đăng xuất.',
-          );
-        }
+      if (!user) {
+        throw new UnauthorizedException(
+          'Tài khoản của phiên làm việc không còn tồn tại.',
+        );
       }
-      return;
+      if (user.status === UserStatus.LOCKED) {
+        throw new ForbiddenException(
+          'Tài khoản của bạn đã bị khóa bởi System Admin.',
+        );
+      }
+      const currentVersion = user.tokenVersion ?? 1;
+      if (payload.tv !== undefined && payload.tv < currentVersion) {
+        throw new UnauthorizedException(
+          'Phiên đăng nhập đã hết hiệu lực hoặc đã đăng xuất.',
+        );
+      }
+      if (
+        payload.tv === undefined &&
+        user.tokenRevokedAt &&
+        issuedAtMs < user.tokenRevokedAt.getTime()
+      ) {
+        throw new UnauthorizedException(
+          'Phiên đăng nhập đã hết hiệu lực hoặc đã đăng xuất.',
+        );
+      }
+      return {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        status: user.status,
+      };
     }
 
     const memUser = [...this.users.values()].find((u) => u.id === payload.sub);
-    if (memUser && memUser.status === UserStatus.LOCKED) {
-      throw new ForbiddenException(
-        'Tài khoản của bạn đã bị khóa bởi System Admin.',
-      );
+    if (memUser) {
+      if (memUser.status === UserStatus.LOCKED) {
+        throw new ForbiddenException(
+          'Tài khoản của bạn đã bị khóa bởi System Admin.',
+        );
+      }
+      const currentVersion = memUser.tokenVersion ?? 1;
+      if (payload.tv !== undefined && payload.tv < currentVersion) {
+        throw new UnauthorizedException(
+          'Phiên đăng nhập đã hết hiệu lực hoặc đã đăng xuất.',
+        );
+      }
+      const revokedAtMs = this.revokedUsersAt.get(payload.sub);
+      if (
+        payload.tv === undefined &&
+        revokedAtMs !== undefined &&
+        issuedAtMs < revokedAtMs
+      ) {
+        throw new UnauthorizedException(
+          'Phiên đăng nhập đã hết hiệu lực hoặc đã đăng xuất.',
+        );
+      }
+      return {
+        id: memUser.id,
+        email: memUser.email,
+        fullName: memUser.fullName,
+        role: memUser.role,
+        status: memUser.status,
+      };
     }
+
     const revokedAtMs = this.revokedUsersAt.get(payload.sub);
     if (revokedAtMs !== undefined && issuedAtMs < revokedAtMs) {
       throw new UnauthorizedException(
         'Phiên đăng nhập đã hết hiệu lực hoặc đã đăng xuất.',
       );
     }
+    return null;
   }
 
   async syncUserGovernanceStatus(
@@ -420,9 +506,13 @@ export class AuthService implements OnModuleInit {
     if (this.userRepo) {
       const existing = await this.userRepo.findOne({ where: { id: userId } });
       if (existing) {
+        const nextVersion =
+          status === UserStatus.LOCKED
+            ? (existing.tokenVersion ?? 1) + 1
+            : existing.tokenVersion ?? 1;
         await this.userRepo.update(
           { id: userId },
-          { status, tokenRevokedAt: revokedAt },
+          { status, tokenRevokedAt: revokedAt, tokenVersion: nextVersion },
         );
       }
       return;
@@ -430,7 +520,11 @@ export class AuthService implements OnModuleInit {
 
     for (const [key, user] of this.users.entries()) {
       if (user.id === userId) {
-        this.users.set(key, { ...user, status });
+        const nextVersion =
+          status === UserStatus.LOCKED
+            ? (user.tokenVersion ?? 1) + 1
+            : user.tokenVersion ?? 1;
+        this.users.set(key, { ...user, status, tokenVersion: nextVersion });
       }
     }
     if (status === UserStatus.LOCKED) {
@@ -440,14 +534,40 @@ export class AuthService implements OnModuleInit {
     }
   }
 
+  async syncUserRole(userId: string, role: UserRole): Promise<void> {
+    if (this.userRepo) {
+      const existing = await this.userRepo.findOne({ where: { id: userId } });
+      if (existing && existing.role !== role) {
+        await this.userRepo.update({ id: userId }, { role });
+      }
+      return;
+    }
+
+    for (const [key, user] of this.users.entries()) {
+      if (user.id === userId && user.role !== role) {
+        this.users.set(key, { ...user, role });
+      }
+    }
+  }
+
   async logout(userId: string): Promise<{ message: string }> {
     const revokedAt = new Date();
     if (this.userRepo) {
+      const existing = await this.userRepo.findOne({ where: { id: userId } });
+      const nextVersion = (existing?.tokenVersion ?? 1) + 1;
       await this.userRepo.update(
         { id: userId },
-        { tokenRevokedAt: revokedAt },
+        { tokenRevokedAt: revokedAt, tokenVersion: nextVersion },
       );
     } else {
+      for (const [key, user] of this.users.entries()) {
+        if (user.id === userId) {
+          this.users.set(key, {
+            ...user,
+            tokenVersion: (user.tokenVersion ?? 1) + 1,
+          });
+        }
+      }
       this.revokedUsersAt.set(userId, revokedAt.getTime());
     }
     return { message: 'Đăng xuất thành công.' };
@@ -494,19 +614,33 @@ export class AuthService implements OnModuleInit {
   private async issueTokensForUser(
     user: UserEntity,
   ): Promise<AuthTokensResponse> {
-    const payload: JwtPayload = {
+    const tokenVersion = user.tokenVersion ?? 1;
+    const accessPayload: VerifiedJwtPayload = {
       sub: user.id,
       email: user.email,
       role: user.role,
       status: user.status,
+      tv: tokenVersion,
+      jti: randomUUID(),
+      tokenType: 'access',
     };
 
-    const accessToken = await this.jwtService.signAsync(payload, {
+    const refreshPayload: VerifiedJwtPayload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      status: user.status,
+      tv: tokenVersion,
+      jti: randomUUID(),
+      tokenType: 'refresh',
+    };
+
+    const accessToken = await this.jwtService.signAsync(accessPayload, {
       secret: process.env.JWT_ACCESS_SECRET || 'labodc_access_secret_d5',
       expiresIn: '15m',
     });
 
-    const refreshToken = await this.jwtService.signAsync(payload, {
+    const refreshToken = await this.jwtService.signAsync(refreshPayload, {
       secret: process.env.JWT_REFRESH_SECRET || 'labodc_refresh_secret_d5',
       expiresIn: '7d',
     });

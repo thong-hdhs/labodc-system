@@ -16,17 +16,21 @@ import {
   PayosWebhookEventOrmEntity,
   ProjectMilestoneOrmEntity,
 } from '../database/entities/payments.entities';
+import { MentorAssignmentRepository } from '../applications/mentor-assignment.repository';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
+import { TeamRepository } from '../teams/team.repository';
 import {
   AcceptMilestoneDto,
   ConfirmMilestoneEscrowDto,
   CreateProjectMilestoneDto,
   DisbursementAllocationEntity,
   GlobalReconciliationSummaryDto,
+  LabAdvanceMilestoneDto,
   LedgerEntryEntity,
   LedgerEntryType,
   MilestoneEscrowStatus,
   ProjectMilestoneEntity,
+  RecoverLabAdvanceDto,
   RefundMilestoneEscrowDto,
   RequestMilestoneRevisionDto,
   RevenueSplitBreakdown,
@@ -61,12 +65,20 @@ export class FinanceEscrowService {
     @Optional()
     @InjectRepository(PayosWebhookEventOrmEntity)
     private readonly webhookRepo?: Repository<PayosWebhookEventOrmEntity>,
+    @Optional()
+    private readonly teamRepository?: TeamRepository,
+    @Optional()
+    private readonly mentorAssignmentRepository?: MentorAssignmentRepository,
   ) {}
 
   calculateRevenueSplit(totalAmount: number): RevenueSplitBreakdown {
-    if (!Number.isInteger(totalAmount) || totalAmount <= 0) {
+    if (
+      !Number.isInteger(totalAmount) ||
+      totalAmount <= 0 ||
+      totalAmount > 1_000_000_000_000
+    ) {
       throw new BadRequestException(
-        'Số tiền phân bổ doanh thu (totalAmount) phải là số nguyên dương (VND).',
+        'Số tiền phân bổ doanh thu (totalAmount) phải là số nguyên dương hợp lệ (VND).',
       );
     }
 
@@ -114,15 +126,24 @@ export class FinanceEscrowService {
       );
     }
 
-    if (!Number.isInteger(dto.amount) || dto.amount <= 0) {
+    if (
+      !Number.isInteger(dto.amount) ||
+      dto.amount <= 0 ||
+      dto.amount > 1_000_000_000_000
+    ) {
       throw new BadRequestException(
-        'Số tiền ký quỹ cột mốc (amount) phải là số nguyên dương (VND).',
+        'Số tiền ký quỹ cột mốc (amount) phải là số nguyên dương hợp lệ (VND).',
       );
     }
 
     const project = await this.proposalRepository.findById(dto.projectId);
     if (!project) {
       throw new NotFoundException(`Không tìm thấy dự án ${dto.projectId}.`);
+    }
+    if (project.status === ProjectStatus.CANCELLED) {
+      throw new ConflictException(
+        'Không thể tạo cột mốc ký quỹ cho dự án đã bị hủy.',
+      );
     }
 
     if (
@@ -201,9 +222,67 @@ export class FinanceEscrowService {
         lastRevisionNote: null,
         refundedAt: null,
         refundReason: null,
+        isLatePayment: false,
+        labAdvanceStatus: 'NONE',
+        labAdvanceAmount: 0,
+        labAdvanceNote: null,
       }),
     );
     return this.toMilestoneEntity(saved);
+  }
+
+  async creditEscrowFromVerifiedWebhook(
+    milestoneId: string,
+    orderCode: number,
+    reference: string,
+  ): Promise<void> {
+    const milestone = await this.findMilestoneById(milestoneId);
+    if (!milestone || milestone.status !== MilestoneEscrowStatus.PLANNED) {
+      return;
+    }
+
+    const project = await this.proposalRepository.findById(milestone.projectId);
+    if (!project || project.status === ProjectStatus.CANCELLED) {
+      return;
+    }
+
+    await this.saveMilestone({
+      ...milestone,
+      status: MilestoneEscrowStatus.ESCROW_PAID,
+    });
+
+    await this.createLedgerEntry({
+      projectId: milestone.projectId,
+      milestoneId: milestone.id,
+      orderCode,
+      entryType: LedgerEntryType.ESCROW_DEPOSIT,
+      direction: 'CREDIT',
+      amount: milestone.amount,
+      beneficiaryRole: 'ESCROW_VAULT',
+      description: `Tự động nạp ký quỹ từ Webhook PayOS đã xác thực HMAC (Order #${orderCode}, Ref: ${reference}).`,
+      createdBy: milestone.enterpriseUserId,
+    });
+
+    if (
+      project.status === ProjectStatus.APPROVED ||
+      project.status === ProjectStatus.PUBLISHED ||
+      project.status === ProjectStatus.RECRUITMENT_CLOSED
+    ) {
+      const prevStatus = project.status;
+      await this.proposalRepository.saveEntity({
+        ...project,
+        status: ProjectStatus.IN_PROGRESS,
+      });
+      await this.proposalRepository.appendAuditLog({
+        projectId: project.id,
+        actorUserId: milestone.enterpriseUserId,
+        actorRole: UserRole.ENTERPRISE,
+        action: 'START_PROJECT_IN_PROGRESS',
+        fromStatus: prevStatus,
+        toStatus: ProjectStatus.IN_PROGRESS,
+        reasonNote: `Tự động kích hoạt dự án sang IN_PROGRESS sau khi Webhook PayOS xác nhận thanh toán cột mốc "${milestone.title}".`,
+      });
+    }
   }
 
   async confirmMilestoneEscrow(
@@ -222,6 +301,15 @@ export class FinanceEscrowService {
     ) {
       throw new ForbiddenException(
         'Chỉ Doanh nghiệp sở hữu dự án hoặc Lab Admin mới được xác nhận nạp tiền ký quỹ.',
+      );
+    }
+
+    if (
+      process.env.PAYMENT_MODE === 'PRODUCTION' &&
+      user.role === UserRole.ENTERPRISE
+    ) {
+      throw new ForbiddenException(
+        'Trên môi trường PRODUCTION, Doanh nghiệp không thể tự xác nhận ký quỹ thủ công. Vui lòng thanh toán qua cổng PayOS để hệ thống tự động đối soát Webhook.',
       );
     }
 
@@ -252,6 +340,11 @@ export class FinanceEscrowService {
         `Không tìm thấy dự án ${milestone.projectId}.`,
       );
     }
+    if (project.status === ProjectStatus.CANCELLED) {
+      throw new ConflictException(
+        'Không thể xác nhận ký quỹ cho dự án đã bị hủy.',
+      );
+    }
 
     const updatedMilestone = await this.saveMilestone({
       ...milestone,
@@ -272,7 +365,7 @@ export class FinanceEscrowService {
       createdBy: user.sub,
     });
 
-    let currentProjectStatus = project.status;
+    let currentProjectStatus: ProjectStatus = project.status;
     if (
       project.status === ProjectStatus.APPROVED ||
       project.status === ProjectStatus.PUBLISHED ||
@@ -322,6 +415,44 @@ export class FinanceEscrowService {
     const milestone = await this.findMilestoneById(milestoneId);
     if (!milestone) {
       throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
+    }
+
+    const milestoneProject = await this.proposalRepository.findById(
+      milestone.projectId,
+    );
+    if (milestoneProject?.status === ProjectStatus.CANCELLED) {
+      throw new ConflictException(
+        'Không thể nộp sản phẩm bàn giao cho dự án đã bị hủy.',
+      );
+    }
+
+    if (
+      (user.role === UserRole.TALENT || user.role === UserRole.TALENT_LEADER) &&
+      this.teamRepository
+    ) {
+      const team = await this.teamRepository.findByProject(milestone.projectId);
+      if (
+        (this.milestoneRepo && !team) ||
+        (team && !team.members.some((m) => m.userId === user.sub))
+      ) {
+        throw new ForbiddenException(
+          'Bạn không thuộc nhóm thực hiện dự án của cột mốc này.',
+        );
+      }
+    }
+
+    if (user.role === UserRole.MENTOR && this.mentorAssignmentRepository) {
+      const assignment = await this.mentorAssignmentRepository.findByProject(
+        milestone.projectId,
+      );
+      if (
+        (this.milestoneRepo && !assignment) ||
+        (assignment && assignment.mentorUserId !== user.sub)
+      ) {
+        throw new ForbiddenException(
+          'Mentor không được phân công hướng dẫn dự án của cột mốc này.',
+        );
+      }
     }
 
     if (milestone.status !== MilestoneEscrowStatus.ESCROW_PAID) {
@@ -389,7 +520,15 @@ export class FinanceEscrowService {
       );
     }
 
-    if (milestone.status !== MilestoneEscrowStatus.SUBMITTED) {
+    const canAcceptFromEscrowPaid =
+      (user.role === UserRole.LAB_ADMIN || user.role === UserRole.SYSTEM_ADMIN) &&
+      Boolean(dto?.reviewNote?.startsWith('[Phân xử ')) &&
+      milestone.status === MilestoneEscrowStatus.ESCROW_PAID;
+
+    if (
+      milestone.status !== MilestoneEscrowStatus.SUBMITTED &&
+      !canAcceptFromEscrowPaid
+    ) {
       throw new ConflictException({
         code: 'MILESTONE_NOT_SUBMITTED',
         message: `Chỉ có thể nghiệm thu và chia doanh thu khi cột mốc đang ở trạng thái SUBMITTED (hiện tại: ${milestone.status}).`,
@@ -400,6 +539,11 @@ export class FinanceEscrowService {
     if (!project) {
       throw new NotFoundException(
         `Không tìm thấy dự án ${milestone.projectId}.`,
+      );
+    }
+    if (project.status === ProjectStatus.CANCELLED) {
+      throw new ConflictException(
+        'Không thể nghiệm thu và giải ngân cho dự án đã bị hủy.',
       );
     }
 
@@ -476,7 +620,7 @@ export class FinanceEscrowService {
       }),
     ]);
 
-    let currentProjectStatus = project.status;
+    let currentProjectStatus: ProjectStatus = project.status;
     if (dto?.markProjectCompleted && project.status !== ProjectStatus.COMPLETED) {
       const prevStatus = project.status;
       const updatedProject = await this.proposalRepository.saveEntity({
@@ -522,12 +666,52 @@ export class FinanceEscrowService {
       );
     }
 
+    if (
+      (user.role === UserRole.TALENT || user.role === UserRole.TALENT_LEADER) &&
+      this.teamRepository
+    ) {
+      const team = await this.teamRepository.findByProject(projectId);
+      if (
+        (this.milestoneRepo && !team) ||
+        (team && !team.members.some((m) => m.userId === user.sub))
+      ) {
+        throw new ForbiddenException(
+          'Bạn không thuộc nhóm thực hiện dự án này.',
+        );
+      }
+    }
+
+    if (user.role === UserRole.MENTOR && this.mentorAssignmentRepository) {
+      const assignment =
+        await this.mentorAssignmentRepository.findByProject(projectId);
+      if (
+        (this.milestoneRepo && !assignment) ||
+        (assignment && assignment.mentorUserId !== user.sub)
+      ) {
+        throw new ForbiddenException(
+          'Mentor không được phân công hướng dẫn dự án này.',
+        );
+      }
+    }
+
     const projectMilestones = await this.findMilestonesByProject(projectId);
     const projectLedger = await this.findLedgerByProject(projectId);
     const projectDisbursements = await this.findDisbursementsByProject(projectId);
 
     const totalEscrowDeposited = projectLedger
-      .filter((e) => e.entryType === LedgerEntryType.ESCROW_DEPOSIT)
+      .filter(
+        (e) =>
+          e.entryType === LedgerEntryType.ESCROW_DEPOSIT ||
+          e.entryType === LedgerEntryType.LAB_ADVANCE,
+      )
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    const totalLabAdvanced = projectLedger
+      .filter((e) => e.entryType === LedgerEntryType.LAB_ADVANCE)
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    const totalLabAdvanceRecovered = projectLedger
+      .filter((e) => e.entryType === LedgerEntryType.LAB_ADVANCE_RECOVERY)
       .reduce((sum, e) => sum + e.amount, 0);
 
     const totalDisbursed = projectLedger
@@ -542,6 +726,15 @@ export class FinanceEscrowService {
         totalEscrowDeposited,
         totalDisbursed,
         escrowBalance: totalEscrowDeposited - totalDisbursed,
+        currency: 'VND',
+      },
+      hybridFundSummary: {
+        totalLabAdvanced,
+        totalLabAdvanceRecovered,
+        outstandingLabAdvance: Math.max(
+          0,
+          totalLabAdvanced - totalLabAdvanceRecovered,
+        ),
         currency: 'VND',
       },
       milestones: projectMilestones,
@@ -568,6 +761,15 @@ export class FinanceEscrowService {
     ) {
       throw new ForbiddenException(
         'Chỉ Doanh nghiệp sở hữu dự án hoặc Lab Admin mới được phép đồng bộ đối soát Webhook PayOS cho cột mốc.',
+      );
+    }
+
+    if (
+      process.env.PAYMENT_MODE === 'PRODUCTION' &&
+      user.role === UserRole.ENTERPRISE
+    ) {
+      throw new ForbiddenException(
+        'Trên môi trường PRODUCTION, không được phép tự đồng bộ giả lập Webhook PayOS. Hệ thống chỉ ghi nhận tự động từ Webhook chính thức của PayOS.',
       );
     }
 
@@ -733,6 +935,174 @@ export class FinanceEscrowService {
     return updated;
   }
 
+  async issueHybridLabAdvance(
+    user: JwtPayload,
+    milestoneId: string,
+    dto: LabAdvanceMilestoneDto,
+  ): Promise<{
+    milestone: ProjectMilestoneEntity;
+    ledgerEntry: LedgerEntryEntity;
+  }> {
+    if (
+      user.role !== UserRole.LAB_ADMIN &&
+      user.role !== UserRole.SYSTEM_ADMIN
+    ) {
+      throw new ForbiddenException(
+        'Chỉ LAB_ADMIN hoặc SYSTEM_ADMIN mới có quyền cấp tạm ứng Quỹ Lab (Hybrid Fund Support).',
+      );
+    }
+
+    const milestone = await this.findMilestoneById(milestoneId);
+    if (!milestone) {
+      throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
+    }
+
+    if (milestone.status !== MilestoneEscrowStatus.PLANNED) {
+      throw new ConflictException({
+        code: 'INVALID_STATE_FOR_LAB_ADVANCE',
+        message: `Chỉ cấp tạm ứng Quỹ Lab cho cột mốc đang chờ thanh toán PLANNED (hiện tại: ${milestone.status}).`,
+      });
+    }
+
+    const targetProject = await this.proposalRepository.findById(
+      milestone.projectId,
+    );
+    if (targetProject?.status === ProjectStatus.CANCELLED) {
+      throw new ConflictException(
+        'Không thể cấp tạm ứng Quỹ Lab cho dự án đã bị hủy.',
+      );
+    }
+
+    if (!dto?.reasonNote || dto.reasonNote.trim().length < 10) {
+      throw new BadRequestException(
+        'Ghi chú lý do tạm ứng (reasonNote) bắt buộc tối thiểu 10 ký tự.',
+      );
+    }
+
+    const updatedMilestone = await this.saveMilestone({
+      ...milestone,
+      status: MilestoneEscrowStatus.ESCROW_PAID,
+      isLatePayment: true,
+      labAdvanceStatus: 'ADVANCED',
+      labAdvanceAmount: milestone.amount,
+      labAdvanceNote: dto.reasonNote.trim(),
+    });
+
+    const ledgerEntry = await this.createLedgerEntry({
+      projectId: milestone.projectId,
+      milestoneId: milestone.id,
+      orderCode: milestone.orderCode,
+      entryType: LedgerEntryType.LAB_ADVANCE,
+      direction: 'CREDIT',
+      amount: milestone.amount,
+      beneficiaryRole: 'ESCROW_VAULT',
+      description: `Tạm ứng Quỹ Lab (Hybrid Fund) do DN chậm thanh toán cột mốc "${milestone.title}": ${dto.reasonNote.trim()}`,
+      createdBy: user.sub,
+    });
+
+    const project = await this.proposalRepository.findById(milestone.projectId);
+    if (project) {
+      const prevStatus = project.status;
+      if (
+        project.status === ProjectStatus.APPROVED ||
+        project.status === ProjectStatus.PUBLISHED ||
+        project.status === ProjectStatus.RECRUITMENT_CLOSED
+      ) {
+        await this.proposalRepository.saveEntity({
+          ...project,
+          status: ProjectStatus.IN_PROGRESS,
+        });
+      }
+      await this.proposalRepository.appendAuditLog({
+        projectId: project.id,
+        actorUserId: user.sub,
+        actorRole: user.role,
+        action: 'HYBRID_LAB_ADVANCE_ISSUED',
+        fromStatus: prevStatus,
+        toStatus:
+          prevStatus === ProjectStatus.APPROVED ||
+          prevStatus === ProjectStatus.PUBLISHED ||
+          prevStatus === ProjectStatus.RECRUITMENT_CLOSED
+            ? ProjectStatus.IN_PROGRESS
+            : prevStatus,
+        reasonNote: `[${milestone.id}] Ghi nhận DN chậm thanh toán & Lab tạm ứng ${milestone.amount.toLocaleString('vi-VN')} VNĐ: ${dto.reasonNote.trim()}`,
+      });
+    }
+
+    return { milestone: updatedMilestone, ledgerEntry };
+  }
+
+  async recoverHybridLabAdvance(
+    user: JwtPayload,
+    milestoneId: string,
+    dto?: RecoverLabAdvanceDto,
+  ): Promise<{
+    milestone: ProjectMilestoneEntity;
+    ledgerEntry: LedgerEntryEntity;
+  }> {
+    if (
+      user.role !== UserRole.LAB_ADMIN &&
+      user.role !== UserRole.SYSTEM_ADMIN
+    ) {
+      throw new ForbiddenException(
+        'Chỉ LAB_ADMIN hoặc SYSTEM_ADMIN mới có thẩm quyền xác nhận thu hồi tạm ứng Quỹ Lab sau khi đối soát tiền về từ Doanh nghiệp.',
+      );
+    }
+
+    const milestone = await this.findMilestoneById(milestoneId);
+    if (!milestone) {
+      throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
+    }
+
+    if (milestone.status === MilestoneEscrowStatus.REFUNDED) {
+      throw new ConflictException(
+        'Không thể thu hồi tạm ứng trên cột mốc đã bị hoàn trả.',
+      );
+    }
+
+    if (milestone.labAdvanceStatus !== 'ADVANCED') {
+      throw new ConflictException({
+        code: 'NO_ACTIVE_LAB_ADVANCE',
+        message: 'Cột mốc này không có khoản tạm ứng Quỹ Lab đang chờ thu hồi.',
+      });
+    }
+
+    const ref = dto?.transactionReference?.trim() || `RECOVER-${milestone.orderCode}`;
+    const updatedMilestone = await this.saveMilestone({
+      ...milestone,
+      labAdvanceStatus: 'RECOVERED',
+    });
+
+    const ledgerEntry = await this.createLedgerEntry({
+      projectId: milestone.projectId,
+      milestoneId: milestone.id,
+      orderCode: milestone.orderCode,
+      entryType: LedgerEntryType.LAB_ADVANCE_RECOVERY,
+      direction: 'CREDIT',
+      amount: milestone.labAdvanceAmount ?? milestone.amount,
+      beneficiaryRole: 'LAB_FUND',
+      description:
+        dto?.note?.trim() ||
+        `Thu hồi tạm ứng Quỹ Lab sau khi Doanh nghiệp thanh toán bù (Ref: ${ref}).`,
+      createdBy: user.sub,
+    });
+
+    const project = await this.proposalRepository.findById(milestone.projectId);
+    if (project) {
+      await this.proposalRepository.appendAuditLog({
+        projectId: project.id,
+        actorUserId: user.sub,
+        actorRole: user.role,
+        action: 'HYBRID_LAB_ADVANCE_RECOVERED',
+        fromStatus: project.status,
+        toStatus: project.status,
+        reasonNote: `[${milestone.id}] Doanh nghiệp đã thanh toán bù & hoàn trả tạm ứng Quỹ Lab (Ref: ${ref}).`,
+      });
+    }
+
+    return { milestone: updatedMilestone, ledgerEntry };
+  }
+
   async refundMilestoneEscrow(
     user: JwtPayload,
     milestoneId: string,
@@ -763,6 +1133,23 @@ export class FinanceEscrowService {
     ) {
       throw new ForbiddenException(
         'Bạn không có quyền yêu cầu hoàn trả ký quỹ cho cột mốc của doanh nghiệp khác.',
+      );
+    }
+
+    if (milestone.labAdvanceStatus === 'ADVANCED') {
+      throw new ConflictException({
+        code: 'LAB_ADVANCE_CANNOT_BE_REFUNDED_TO_ENTERPRISE',
+        message:
+          'Cột mốc này đang sử dụng nguồn tiền Tạm ứng Quỹ Lab (Hybrid Fund), không phải tiền Doanh nghiệp nạp, nên không thể hoàn trả về Doanh nghiệp.',
+      });
+    }
+
+    if (
+      user.role === UserRole.ENTERPRISE &&
+      milestone.status === MilestoneEscrowStatus.SUBMITTED
+    ) {
+      throw new ForbiddenException(
+        'Nhóm sinh viên đã bàn giao sản phẩm cho cột mốc này. Doanh nghiệp vui lòng mở phiếu khiếu nại hoặc yêu cầu chỉnh sửa để Lab Admin phân xử thay vì tự hoàn tiền.',
       );
     }
 
@@ -852,7 +1239,19 @@ export class FinanceEscrowService {
       : this.disbursements;
 
     const totalEscrowDeposited = allLedger
-      .filter((e) => e.entryType === LedgerEntryType.ESCROW_DEPOSIT)
+      .filter(
+        (e) =>
+          e.entryType === LedgerEntryType.ESCROW_DEPOSIT ||
+          e.entryType === LedgerEntryType.LAB_ADVANCE,
+      )
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    const totalLabAdvanced = allLedger
+      .filter((e) => e.entryType === LedgerEntryType.LAB_ADVANCE)
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    const totalLabAdvanceRecovered = allLedger
+      .filter((e) => e.entryType === LedgerEntryType.LAB_ADVANCE_RECOVERY)
       .reduce((sum, e) => sum + e.amount, 0);
 
     const totalTeam70 = allLedger
@@ -907,6 +1306,15 @@ export class FinanceEscrowService {
         totalRemainderAbsorbedByLab,
         totalRefundedToEnterprise,
         totalEscrowHeldBalance,
+        currency: 'VND',
+      },
+      hybridFundTotals: {
+        totalLabAdvanced,
+        totalLabAdvanceRecovered,
+        outstandingLabAdvance: Math.max(
+          0,
+          totalLabAdvanced - totalLabAdvanceRecovered,
+        ),
         currency: 'VND',
       },
       invariantHold:
@@ -996,6 +1404,10 @@ export class FinanceEscrowService {
         lastRevisionNote: entity.lastRevisionNote ?? null,
         refundedAt: entity.refundedAt ? new Date(entity.refundedAt) : null,
         refundReason: entity.refundReason ?? null,
+        isLatePayment: Boolean(entity.isLatePayment),
+        labAdvanceStatus: entity.labAdvanceStatus ?? 'NONE',
+        labAdvanceAmount: entity.labAdvanceAmount ?? 0,
+        labAdvanceNote: entity.labAdvanceNote ?? null,
       }),
     );
     const reloaded = await this.milestoneRepo.findOneByOrFail({ id: entity.id });
@@ -1126,6 +1538,10 @@ export class FinanceEscrowService {
       lastRevisionNote: row.lastRevisionNote,
       refundedAt: row.refundedAt?.toISOString() ?? null,
       refundReason: row.refundReason,
+      isLatePayment: Boolean(row.isLatePayment),
+      labAdvanceStatus: row.labAdvanceStatus ?? 'NONE',
+      labAdvanceAmount: Number(row.labAdvanceAmount ?? 0),
+      labAdvanceNote: row.labAdvanceNote ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };

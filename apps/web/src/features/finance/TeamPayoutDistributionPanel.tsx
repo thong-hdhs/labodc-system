@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { UserRole } from '@labodc/shared-types';
 import { useAuth } from '../../core/auth/AuthContext';
 import { API_BASE } from '../../core/config/api';
 
@@ -30,30 +31,92 @@ interface ReceiptData {
   teamMemberAllocations: MemberAllocationItem[];
 }
 
+interface TeamPayoutMemberDraft {
+  memberUserId: string;
+  memberName: string;
+  memberRole: 'TALENT_LEADER' | 'TALENT';
+  contributionPercentage: number;
+}
+
 export const TeamPayoutDistributionPanel: React.FC<{
+  projectId?: string;
   defaultMilestoneId?: string;
   milestones?: FinanceMilestoneOption[];
   onRefreshLedger?: () => Promise<void>;
-}> = ({ defaultMilestoneId = '', milestones = [], onRefreshLedger }) => {
-  const { accessToken } = useAuth();
+}> = ({ projectId = '', defaultMilestoneId = '', milestones = [], onRefreshLedger }) => {
+  const { user, accessToken } = useAuth();
+  const canDistribute =
+    user?.role === UserRole.MENTOR ||
+    user?.role === UserRole.TALENT_LEADER ||
+    user?.role === UserRole.LAB_ADMIN ||
+    user?.role === UserRole.SYSTEM_ADMIN;
+  const canExecuteBankPayout =
+    user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN;
   const [milestoneId, setMilestoneId] = useState(defaultMilestoneId);
-  const [leaderPct, setLeaderPct] = useState(40);
-  const [member2Pct, setMember2Pct] = useState(35);
-  const [member3Pct, setMember3Pct] = useState(25);
+  const [members, setMembers] = useState<TeamPayoutMemberDraft[]>([]);
+  const [approvedProposalId, setApprovedProposalId] = useState<string | null>(null);
+  const [loadingTeam, setLoadingTeam] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!accessToken || !projectId) {
+      setMembers([]);
+      setApprovedProposalId(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingTeam(true);
+    fetch(`${API_BASE}/payments/projects/${encodeURIComponent(projectId)}/team-payout-context`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            hasTeam?: boolean;
+            approvedProposalId?: string | null;
+            members?: TeamPayoutMemberDraft[];
+          } | null,
+        ) => {
+          if (cancelled) return;
+          setMembers(Array.isArray(data?.members) ? data.members : []);
+          setApprovedProposalId(data?.approvedProposalId ?? null);
+        },
+      )
+      .catch(() => {
+        if (!cancelled) {
+          setMembers([]);
+          setApprovedProposalId(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTeam(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, projectId]);
+
+  useEffect(() => {
+    setReceipt(null);
+    setStatusMsg(null);
+    setErrorMsg(null);
     if (defaultMilestoneId) {
       setMilestoneId(defaultMilestoneId);
-    } else if (milestones.length > 0 && !milestoneId) {
-      const eligible =
-        milestones.find((m) => m.status === 'DISBURSED') || milestones[0];
-      setMilestoneId(eligible.id);
+    } else if (milestones.length > 0) {
+      const stillValid = milestones.some((m) => m.id === milestoneId);
+      if (!stillValid) {
+        const eligible =
+          milestones.find((m) => m.status === 'DISBURSED') || milestones[0];
+        setMilestoneId(eligible.id);
+      }
+    } else {
+      setMilestoneId('');
     }
-  }, [defaultMilestoneId, milestones]);
+  }, [projectId, defaultMilestoneId, milestones]);
 
   const loadReceipt = async (targetMsId = milestoneId) => {
     if (!accessToken || !targetMsId) return;
@@ -78,6 +141,10 @@ export const TeamPayoutDistributionPanel: React.FC<{
       setErrorMsg('Vui lòng chọn cột mốc đã nghiệm thu để phân bổ quỹ 70%.');
       return;
     }
+    if (members.length === 0) {
+      setErrorMsg('Dự án chưa có nhóm sinh viên hoạt động để phân bổ quỹ 70%.');
+      return;
+    }
     setStatusMsg(null);
     setErrorMsg(null);
     setBusy(true);
@@ -92,26 +159,12 @@ export const TeamPayoutDistributionPanel: React.FC<{
             Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify({
-            members: [
-              {
-                memberUserId: 'talent-leader-01',
-                memberName: 'Trưởng nhóm Sinh viên',
-                memberRole: 'TALENT_LEADER',
-                contributionPercentage: Number(leaderPct),
-              },
-              {
-                memberUserId: 'talent-member-02',
-                memberName: 'Thành viên Backend',
-                memberRole: 'TALENT',
-                contributionPercentage: Number(member2Pct),
-              },
-              {
-                memberUserId: 'talent-member-03',
-                memberName: 'Thành viên Frontend',
-                memberRole: 'TALENT',
-                contributionPercentage: Number(member3Pct),
-              },
-            ],
+            members: members.map((m) => ({
+              memberUserId: m.memberUserId,
+              memberName: m.memberName,
+              memberRole: m.memberRole,
+              contributionPercentage: Number(m.contributionPercentage),
+            })),
           }),
         },
       );
@@ -174,7 +227,10 @@ export const TeamPayoutDistributionPanel: React.FC<{
     }
   };
 
-  const totalPct = Number(leaderPct) + Number(member2Pct) + Number(member3Pct);
+  const totalPct = members.reduce(
+    (sum, item) => sum + Number(item.contributionPercentage || 0),
+    0,
+  );
 
   return (
     <section className="section-card">
@@ -224,41 +280,44 @@ export const TeamPayoutDistributionPanel: React.FC<{
             )}
           </div>
 
-          <div className="form-field">
-            <label htmlFor="pct-leader">% Trưởng nhóm (Leader)</label>
-            <input
-              id="pct-leader"
-              type="number"
-              min={0}
-              max={100}
-              value={leaderPct}
-              onChange={(e) => setLeaderPct(Number(e.target.value))}
-            />
-          </div>
+          {approvedProposalId && (
+            <div className="form-field-full alert alert-success" style={{ marginBottom: 0 }}>
+              Đã tự động nạp tỷ lệ phân bổ 70% từ đề xuất của Trưởng nhóm đã được Mentor phê duyệt.
+            </div>
+          )}
 
-          <div className="form-field">
-            <label htmlFor="pct-m2">% Thành viên 2</label>
-            <input
-              id="pct-m2"
-              type="number"
-              min={0}
-              max={100}
-              value={member2Pct}
-              onChange={(e) => setMember2Pct(Number(e.target.value))}
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="pct-m3">% Thành viên 3</label>
-            <input
-              id="pct-m3"
-              type="number"
-              min={0}
-              max={100}
-              value={member3Pct}
-              onChange={(e) => setMember3Pct(Number(e.target.value))}
-            />
-          </div>
+          {loadingTeam ? (
+            <div className="form-field-full compact-empty">Đang tải danh sách thành viên nhóm...</div>
+          ) : members.length === 0 ? (
+            <div className="form-field-full compact-empty">
+              Dự án hiện chưa có nhóm sinh viên hoạt động để phân bổ quỹ 70%.
+            </div>
+          ) : (
+            members.map((member) => (
+              <div className="form-field" key={member.memberUserId}>
+                <label htmlFor={`pct-${member.memberUserId}`}>
+                  {member.memberName} ({member.memberRole === 'TALENT_LEADER' ? 'Trưởng nhóm' : 'Thành viên'}) — %
+                </label>
+                <input
+                  id={`pct-${member.memberUserId}`}
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={member.contributionPercentage}
+                  onChange={(e) => {
+                    const nextVal = Number(e.target.value);
+                    setMembers((prev) =>
+                      prev.map((m) =>
+                        m.memberUserId === member.memberUserId
+                          ? { ...m, contributionPercentage: nextVal }
+                          : m,
+                      ),
+                    );
+                  }}
+                />
+              </div>
+            ))
+          )}
 
           <div className="form-field">
             <label>Tổng tỷ lệ phân bổ</label>
@@ -273,17 +332,21 @@ export const TeamPayoutDistributionPanel: React.FC<{
         </div>
 
         <div className="action-bar">
-          <button type="submit" className="button-primary" disabled={busy || !milestoneId}>
-            Chia quỹ 70% cho nhóm
-          </button>
-          <button
-            type="button"
-            className="button-success"
-            disabled={busy || !milestoneId}
-            onClick={() => void handleExecutePayouts()}
-          >
-            Thực thi chi trả ngân hàng
-          </button>
+          {canDistribute && (
+            <button type="submit" className="button-primary" disabled={busy || !milestoneId}>
+              Chia quỹ 70% cho nhóm
+            </button>
+          )}
+          {canExecuteBankPayout && (
+            <button
+              type="button"
+              className="button-success"
+              disabled={busy || !milestoneId}
+              onClick={() => void handleExecutePayouts()}
+            >
+              Thực thi chi trả ngân hàng
+            </button>
+          )}
           <button
             type="button"
             className="button-secondary"

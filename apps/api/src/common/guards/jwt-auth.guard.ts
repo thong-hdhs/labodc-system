@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { JwtPayload } from '@labodc/shared-types';
-import { AuthService } from '../../auth/auth.service';
+import { AuthService, VerifiedJwtPayload } from '../../auth/auth.service';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -27,9 +27,9 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     const token = authHeader.slice(7).trim();
-    let payload: JwtPayload & { iat?: number };
+    let payload: VerifiedJwtPayload;
     try {
-      payload = await this.jwtService.verifyAsync<JwtPayload & { iat?: number }>(token, {
+      payload = await this.jwtService.verifyAsync<VerifiedJwtPayload>(token, {
         secret: process.env.JWT_ACCESS_SECRET || 'labodc_access_secret_d5',
       });
     } catch {
@@ -38,7 +38,22 @@ export class JwtAuthGuard implements CanActivate {
 
     if (this.authService) {
       try {
-        await this.authService.validateJwtSession(payload);
+        const liveUser = await this.authService.validateJwtSession(
+          payload,
+          'access',
+        );
+        if (
+          liveUser &&
+          (!payload.email ||
+            liveUser.email.toLowerCase() === payload.email.toLowerCase())
+        ) {
+          payload = {
+            ...payload,
+            email: liveUser.email,
+            role: liveUser.role,
+            status: liveUser.status,
+          };
+        }
       } catch (err) {
         if (
           err instanceof UnauthorizedException ||

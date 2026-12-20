@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -45,10 +46,17 @@ export class CloudinaryStorageService {
 
   async verifyUploadedAsset(asset: FileAsset): Promise<CloudinaryUploadVerification> {
     this.getConfig();
-    const response: unknown = await cloudinary.api.resource(asset.publicId, {
-      resource_type: asset.resourceType,
-      type: 'authenticated',
-    });
+    let response: unknown;
+    try {
+      response = await cloudinary.api.resource(asset.publicId, {
+        resource_type: asset.resourceType,
+        type: 'authenticated',
+      });
+    } catch {
+      throw new BadRequestException(
+        'Không tìm thấy tệp đã tải lên trên Cloudinary. Vui lòng tải tệp lên trước khi xác nhận hoàn tất.',
+      );
+    }
     if (!this.isResourceResponse(response)) {
       throw new ServiceUnavailableException(
         'Cloudinary trả về metadata không hợp lệ cho tệp vừa tải lên.',
@@ -58,7 +66,7 @@ export class CloudinaryStorageService {
       publicId: response.public_id,
       resourceType: response.resource_type,
       deliveryType: response.type,
-      format: response.format.toLowerCase(),
+      format: (response.format || asset.format || '').toLowerCase(),
       bytes: response.bytes,
     };
   }
@@ -109,7 +117,7 @@ export class CloudinaryStorageService {
     public_id: string;
     resource_type: FileResourceType;
     type: string;
-    format: string;
+    format?: string;
     bytes: number;
   } {
     return (
@@ -121,8 +129,10 @@ export class CloudinaryStorageService {
       (value.resource_type === 'image' || value.resource_type === 'raw') &&
       'type' in value &&
       typeof value.type === 'string' &&
-      'format' in value &&
-      typeof value.format === 'string' &&
+      (!('format' in value) ||
+        value.format === undefined ||
+        value.format === null ||
+        typeof value.format === 'string') &&
       'bytes' in value &&
       typeof value.bytes === 'number' &&
       Number.isInteger(value.bytes)

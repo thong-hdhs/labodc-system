@@ -24,6 +24,7 @@ interface MentorApplication {
   id: string;
   applicantUserId: string;
   status: ApplicationStatus;
+  coverLetter?: string | null;
   project: { title: string; code: string } | null;
   candidate: {
     fullName: string;
@@ -434,6 +435,28 @@ export const MentorApplicationsPage: React.FC = () => {
 
                       {isOpen && (
                         <div className="compact-row-detail">
+                          <div
+                            style={{
+                              marginBottom: 12,
+                              padding: '10px 14px',
+                              borderRadius: 10,
+                              background: '#fbfaf6',
+                              border: '1px solid #e7e2d7',
+                            }}
+                          >
+                            <strong style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>
+                              Thư giới thiệu &amp; Link GitHub / Portfolio:
+                            </strong>
+                            {application.coverLetter ? (
+                              <p style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 13.5, lineHeight: 1.5 }}>
+                                {application.coverLetter}
+                              </p>
+                            ) : (
+                              <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', fontStyle: 'italic' }}>
+                                Ứng viên chưa đính kèm thư giới thiệu cho đơn này.
+                              </p>
+                            )}
+                          </div>
                           {application.candidate.profile && (
                             <div style={{ marginBottom: 12 }}>
                               <p style={{ margin: '4px 0' }}>

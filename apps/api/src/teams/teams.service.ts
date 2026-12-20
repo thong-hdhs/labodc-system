@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { JwtPayload, ProjectStatus } from '@labodc/shared-types';
+import { JwtPayload, ProjectStatus, UserRole } from '@labodc/shared-types';
 import { ApplicationRepository } from '../applications/application.repository';
 import { ApplicationStatus } from '../applications/application.types';
 import { MentorAssignmentRepository } from '../applications/mentor-assignment.repository';
@@ -138,10 +138,18 @@ export class TeamsService {
         member.userId,
       );
       if (existingTeam) {
-        throw new ConflictException({
-          code: 'MEMBER_ALREADY_IN_ACTIVE_TEAM',
-          message: 'Một thành viên chỉ được thuộc một Team đang hoạt động.',
-        });
+        const existingProject = await this.projectRepository.findById(
+          existingTeam.projectId,
+        );
+        const existingIsClosed =
+          existingProject?.status === ProjectStatus.COMPLETED ||
+          existingProject?.status === ProjectStatus.CANCELLED;
+        if (!existingIsClosed) {
+          throw new ConflictException({
+            code: 'MEMBER_ALREADY_IN_ACTIVE_TEAM',
+            message: 'Một thành viên chỉ được thuộc một Team đang hoạt động.',
+          });
+        }
       }
     }
     const created = await this.teamRepository.create(
@@ -182,11 +190,20 @@ export class TeamsService {
       team.projectId,
       input.applicationId,
     );
-    if (await this.teamRepository.findByMember(member.userId)) {
-      throw new ConflictException({
-        code: 'MEMBER_ALREADY_IN_ACTIVE_TEAM',
-        message: 'Một thành viên chỉ được thuộc một Team đang hoạt động.',
-      });
+    const existingTeam = await this.teamRepository.findByMember(member.userId);
+    if (existingTeam) {
+      const existingProject = await this.projectRepository.findById(
+        existingTeam.projectId,
+      );
+      const existingIsClosed =
+        existingProject?.status === ProjectStatus.COMPLETED ||
+        existingProject?.status === ProjectStatus.CANCELLED;
+      if (!existingIsClosed) {
+        throw new ConflictException({
+          code: 'MEMBER_ALREADY_IN_ACTIVE_TEAM',
+          message: 'Một thành viên chỉ được thuộc một Team đang hoạt động.',
+        });
+      }
     }
     const updated = await this.teamRepository.addMember(team, member, user.sub);
     return this.presentTeam(updated);
@@ -232,11 +249,16 @@ export class TeamsService {
         message: 'Cần cung cấp userId của thành viên được bổ nhiệm.',
       });
     }
+    const previousLeader = team.members.find((m) => m.role === 'LEADER');
     const updated = await this.teamRepository.appointLeader(
       team,
       input.userId,
       user.sub,
     );
+    if (previousLeader && previousLeader.userId !== input.userId) {
+      await this.authService.syncUserRole(previousLeader.userId, UserRole.TALENT);
+    }
+    await this.authService.syncUserRole(input.userId, UserRole.TALENT_LEADER);
     return this.presentTeam(updated);
   }
 

@@ -23,7 +23,7 @@ export class LoginDto {
   @ApiProperty({ example: 'enterprise@company.vn' })
   email!: string;
 
-  @ApiProperty({ example: 'ChangeMe_LabOdc@2026!' })
+  @ApiProperty({ example: 'YourStrongPassword@2026' })
   password!: string;
 }
 
@@ -40,7 +40,6 @@ export class RegisterDto {
   @ApiProperty({
     enum: [
       UserRole.TALENT,
-      UserRole.TALENT_LEADER,
       UserRole.ENTERPRISE,
       UserRole.MENTOR,
     ],

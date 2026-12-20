@@ -4,8 +4,10 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
+import { AuthService } from '../auth/auth.service';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 import { TeamEntity } from '../teams/team.types';
 import { TeamsService } from '../teams/teams.service';
@@ -30,6 +32,8 @@ export class ReportsService {
     private readonly repository: ReportRepository,
     private readonly teams: TeamsService,
     private readonly projects: ProjectProposalRepository,
+    @Optional()
+    private readonly authService?: AuthService,
   ) {}
 
   async createMentorReport(
@@ -129,6 +133,11 @@ export class ReportsService {
   ): Promise<ProgressReport> {
     const report = await this.getReport(reportId);
     await this.assertReviewer(user, report.projectId);
+    if (report.authorUserId === user.sub) {
+      throw new ForbiddenException(
+        'Tác giả báo cáo không được tự tiếp nhận và tự duyệt báo cáo của chính mình.',
+      );
+    }
     if (report.status !== 'SUBMITTED') {
       throw new ConflictException('Chỉ báo cáo đã gửi mới được tiếp nhận xét duyệt.');
     }
@@ -149,6 +158,11 @@ export class ReportsService {
   ): Promise<ProgressReport> {
     const report = await this.getReport(reportId);
     await this.assertReviewer(user, report.projectId);
+    if (report.authorUserId === user.sub) {
+      throw new ForbiddenException(
+        'Tác giả báo cáo không được tự xét duyệt báo cáo của chính mình.',
+      );
+    }
     if (report.status !== 'IN_REVIEW') {
       throw new ConflictException('Chỉ báo cáo đang được review mới có thể trả chỉnh sửa.');
     }
@@ -173,6 +187,11 @@ export class ReportsService {
   ): Promise<ProgressReport> {
     const report = await this.getReport(reportId);
     await this.assertReviewer(user, report.projectId);
+    if (report.authorUserId === user.sub) {
+      throw new ForbiddenException(
+        'Tác giả báo cáo không được tự phê duyệt báo cáo của chính mình. Báo cáo do Mentor lập phải do Lab Admin duyệt.',
+      );
+    }
     if (report.status !== 'IN_REVIEW') {
       throw new ConflictException('Chỉ báo cáo đang được review mới có thể duyệt.');
     }
@@ -215,6 +234,32 @@ export class ReportsService {
     return reports.filter((report) => report.teamId === team.id);
   }
 
+  async listEnterpriseReports(user: JwtPayload): Promise<ProgressReport[]> {
+    if (user.role !== UserRole.ENTERPRISE) {
+      throw new ForbiddenException('Chỉ Doanh nghiệp mới xem được danh sách báo cáo dự án của mình.');
+    }
+    const myProjects = await this.projects.findByOwnerUserId(user.sub);
+    const reportGroups = await Promise.all(
+      myProjects.map((project) => this.repository.findReportsByProject(project.id)),
+    );
+    return reportGroups
+      .flat()
+      .filter((report) => report.status === 'APPROVED');
+  }
+
+  async listEnterpriseEvaluations(user: JwtPayload) {
+    if (user.role !== UserRole.ENTERPRISE) {
+      throw new ForbiddenException('Chỉ Doanh nghiệp mới xem được đánh giá của dự án mình.');
+    }
+    const myProjects = await this.projects.findByOwnerUserId(user.sub);
+    const evalGroups = await Promise.all(
+      myProjects.map((project) => this.repository.findEvaluationsByProject(project.id)),
+    );
+    return evalGroups
+      .flat()
+      .filter((evaluation) => evaluation.status === 'EVALUATION_FINAL');
+  }
+
   async assertCanAccessReportFiles(
     user: JwtPayload,
     reportId: string,
@@ -222,6 +267,20 @@ export class ReportsService {
   ): Promise<ProgressReport> {
     const report = await this.getReport(reportId);
     if (user.role === UserRole.LAB_ADMIN) return report;
+    if (user.role === UserRole.ENTERPRISE) {
+      if (action !== 'READ' || report.status !== 'APPROVED') {
+        throw new ForbiddenException(
+          'Doanh nghiệp chỉ được xem và tải tệp đính kèm của báo cáo đã được phê duyệt.',
+        );
+      }
+      const project = await this.projects.findById(report.projectId);
+      if (!project || project.ownerUserId !== user.sub) {
+        throw new ForbiddenException(
+          'Doanh nghiệp không có quyền truy cập báo cáo của dự án khác.',
+        );
+      }
+      return report;
+    }
     if (user.role === UserRole.MENTOR) {
       await this.assertMentorProject(user, report.projectId);
       return report;
@@ -245,6 +304,20 @@ export class ReportsService {
   async getReportHistory(user: JwtPayload, reportId: string) {
     const report = await this.getReport(reportId);
     if (user.role === UserRole.LAB_ADMIN) {
+      return this.repository.getReportHistory(reportId);
+    }
+    if (user.role === UserRole.ENTERPRISE) {
+      if (report.status !== 'APPROVED') {
+        throw new ForbiddenException(
+          'Doanh nghiệp chỉ được xem lịch sử của báo cáo đã phê duyệt.',
+        );
+      }
+      const project = await this.projects.findById(report.projectId);
+      if (!project || project.ownerUserId !== user.sub) {
+        throw new ForbiddenException(
+          'Doanh nghiệp không có quyền xem báo cáo của dự án khác.',
+        );
+      }
       return this.repository.getReportHistory(reportId);
     }
     if (user.role === UserRole.MENTOR) {
@@ -328,20 +401,28 @@ export class ReportsService {
     const evaluations = projectId
       ? await this.repository.findEvaluationsByProject(projectId)
       : await this.repository.findAllEvaluations();
-    return evaluations.map((evaluation) => ({
-      id: evaluation.id,
-      projectId: evaluation.projectId,
-      teamId: evaluation.teamId,
-      subjectUserId: evaluation.subjectUserId,
-      mentorUserId: evaluation.mentorUserId,
-      periodStart: evaluation.periodStart,
-      periodEnd: evaluation.periodEnd,
-      criteria: evaluation.criteria,
-      overallFeedback: evaluation.overallFeedback,
-      status: evaluation.status,
-      createdAt: evaluation.createdAt,
-      finalizedAt: evaluation.finalizedAt,
-    }));
+    return Promise.all(
+      evaluations.map(async (evaluation) => {
+        const subjectUser = this.authService
+          ? await this.authService.findUserById(evaluation.subjectUserId)
+          : null;
+        return {
+          id: evaluation.id,
+          projectId: evaluation.projectId,
+          teamId: evaluation.teamId,
+          subjectUserId: evaluation.subjectUserId,
+          subjectFullName: subjectUser?.fullName ?? null,
+          mentorUserId: evaluation.mentorUserId,
+          periodStart: evaluation.periodStart,
+          periodEnd: evaluation.periodEnd,
+          criteria: evaluation.criteria,
+          overallFeedback: evaluation.overallFeedback,
+          status: evaluation.status,
+          createdAt: evaluation.createdAt,
+          finalizedAt: evaluation.finalizedAt,
+        };
+      }),
+    );
   }
 
   async listTalentEvaluations(user: JwtPayload) {
@@ -381,9 +462,20 @@ export class ReportsService {
     if (projectId && !(await this.projects.findById(projectId))) {
       throw new NotFoundException('Không tìm thấy dự án.');
     }
-    return projectId
-      ? this.repository.findContributionsByProject(projectId)
-      : this.repository.findAllContributions();
+    const records = projectId
+      ? await this.repository.findContributionsByProject(projectId)
+      : await this.repository.findAllContributions();
+    return Promise.all(
+      records.map(async (record) => {
+        const memberUser = this.authService
+          ? await this.authService.findUserById(record.userId)
+          : null;
+        return {
+          ...record,
+          memberFullName: memberUser?.fullName ?? null,
+        };
+      }),
+    );
   }
 
   async listTalentContributions(user: JwtPayload) {

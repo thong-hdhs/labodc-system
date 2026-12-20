@@ -8,6 +8,8 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -16,6 +18,8 @@ import {
   ChangeRequestType,
 } from '../../projects/project-proposal.types';
 import { bigintNumberTransformer } from '../typeorm-transformers';
+import { UserOrmEntity } from './auth.entities';
+import { EnterpriseProfileOrmEntity } from './enterprise.entities';
 
 @Entity('projects')
 export class ProjectProposalOrmEntity {
@@ -29,12 +33,20 @@ export class ProjectProposalOrmEntity {
   @Column({ name: 'enterprise_id', type: 'uuid', nullable: true })
   enterpriseId!: string | null;
 
+  @ManyToOne(() => EnterpriseProfileOrmEntity, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'enterprise_id' })
+  enterprise?: EnterpriseProfileOrmEntity | null;
+
   @Column({ name: 'company_name', type: 'varchar', length: 255 })
   companyName!: string;
 
   @Index()
   @Column({ name: 'owner_user_id', type: 'uuid' })
   ownerUserId!: string;
+
+  @ManyToOne(() => UserOrmEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'owner_user_id' })
+  ownerUser?: UserOrmEntity;
 
   @Column({ type: 'varchar', length: 255 })
   title!: string;

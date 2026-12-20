@@ -81,6 +81,8 @@ export const SystemAdminDashboardPage: React.FC = () => {
   };
   const [summary, setSummary] = useState<GateSummaryResponse | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const AUDIT_PAGE_SIZE = 10;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadDashboard = async () => {
@@ -105,7 +107,12 @@ export const SystemAdminDashboardPage: React.FC = () => {
       if (!logRes.ok) {
         throw new Error('Không thể tải nhật ký bảo mật hệ thống.');
       }
-      setAuditLogs(await logRes.json());
+      const rawLogs = (await logRes.json()) as AuditLogItem[];
+      const sortedLogs = [...rawLogs].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+      setAuditLogs(sortedLogs);
+      setAuditPage(1);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Lỗi kết nối máy chủ API.',
@@ -198,7 +205,9 @@ export const SystemAdminDashboardPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {auditLogs.slice(-15).reverse().map((log) => (
+                  {auditLogs
+                    .slice((auditPage - 1) * AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE)
+                    .map((log) => (
                     <tr key={log.id}>
                       <td className="mono-code">{log.id.slice(0, 12)}</td>
                       <td>
@@ -215,6 +224,35 @@ export const SystemAdminDashboardPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            {auditLogs.length > AUDIT_PAGE_SIZE && (
+              <nav className="pagination-bar" aria-label="Phân trang nhật ký bảo mật" style={{ marginTop: 14 }}>
+                <span>
+                  Trang {auditPage} / {Math.max(1, Math.ceil(auditLogs.length / AUDIT_PAGE_SIZE))} ({auditLogs.length} sự kiện)
+                </span>
+                <div className="btn-group">
+                  <button
+                    type="button"
+                    className="button button-outline button-sm"
+                    disabled={auditPage <= 1}
+                    onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-outline button-sm"
+                    disabled={auditPage >= Math.ceil(auditLogs.length / AUDIT_PAGE_SIZE)}
+                    onClick={() =>
+                      setAuditPage((p) =>
+                        Math.min(Math.ceil(auditLogs.length / AUDIT_PAGE_SIZE), p + 1),
+                      )
+                    }
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </nav>
+            )}
           </section>
         </>
       )}

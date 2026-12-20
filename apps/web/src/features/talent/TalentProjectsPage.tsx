@@ -166,7 +166,16 @@ export const TalentProjectsPage: React.FC = () => {
           <span className="empty-state-icon" aria-hidden="true">◎</span>
           <h2>Chưa có dự án phù hợp</h2>
           <p>Hiện chưa có dự án công khai đang nhận đơn phù hợp với bộ lọc của bạn.</p>
-          <button type="button" onClick={() => void loadProjects({}, 1)}>Xem tất cả dự án</button>
+          <button
+            type="button"
+            onClick={() => {
+              setKeyword('');
+              setSkill('');
+              void loadProjects({}, 1);
+            }}
+          >
+            Xem tất cả dự án
+          </button>
         </div>
       ) : (
         <>
@@ -270,16 +279,80 @@ export const TalentProjectsPage: React.FC = () => {
       )}
 
       {selectedProject && (
-        <section aria-labelledby="project-detail-title">
-          <h2 id="project-detail-title">Chi tiết: {selectedProject.title}</h2>
-          <p>{selectedProject.companyName} · {selectedProject.code}</p>
-          <p>{selectedProject.summary}</p>
-          {selectedProject.description && <p>{selectedProject.description}</p>}
-          {selectedProject.deliverables && <p>Đầu ra dự kiến: {selectedProject.deliverables}</p>}
-          <p>Quy mô nhóm dự kiến: {selectedProject.minTeamSize}–{selectedProject.maxTeamSize}</p>
-          <p>Thời lượng: {selectedProject.durationWeeks} tuần</p>
-          <button type="button" className="button button-outline button-sm" onClick={() => setSelectedProject(null)}>Đóng</button>
-        </section>
+        <div
+          className="app-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="project-detail-title"
+          onClick={() => setSelectedProject(null)}
+        >
+          <div className="app-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 12 }}>
+              <div>
+                <span className="mono-code" style={{ fontSize: 12.5 }}>{selectedProject.code}</span>
+                <h2 id="project-detail-title" style={{ margin: '4px 0 0', fontSize: 20 }}>
+                  {selectedProject.title}
+                </h2>
+                <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: 13.5 }}>
+                  Doanh nghiệp: <strong>{selectedProject.companyName}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                aria-label="Đóng chi tiết dự án"
+                onClick={() => setSelectedProject(null)}
+              >
+                Đóng
+              </button>
+            </div>
+            <div style={{ display: 'grid', gap: 10, fontSize: 14, lineHeight: 1.6 }}>
+              <p style={{ margin: 0 }}><strong>Tóm tắt:</strong> {selectedProject.summary}</p>
+              {selectedProject.description && (
+                <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                  <strong>Mô tả chi tiết:</strong> {selectedProject.description}
+                </p>
+              )}
+              {selectedProject.deliverables && (
+                <p style={{ margin: 0 }}>
+                  <strong>Đầu ra dự kiến:</strong> {selectedProject.deliverables}
+                </p>
+              )}
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 10, background: '#fbfaf6', border: '1px solid var(--line)' }}>
+                <span><strong>Quy mô nhóm:</strong> {selectedProject.minTeamSize}–{selectedProject.maxTeamSize} sinh viên</span>
+                <span><strong>Thời lượng:</strong> {selectedProject.durationWeeks} tuần</span>
+              </div>
+              {selectedProject.requiredSkills.length > 0 && (
+                <div className="skill-chips">
+                  {selectedProject.requiredSkills.map((skill) => (
+                    <span key={skill} className="skill-chip">{skill}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="action-bar" style={{ marginTop: 18, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  const id = selectedProject.id;
+                  setSelectedProject(null);
+                  setApplyingProjectId(id);
+                  setCoverLetter('');
+                }}
+              >
+                Ứng tuyển dự án này
+              </button>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setSelectedProject(null)}
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -309,8 +309,11 @@ export class ProjectsService {
   ): Promise<PublicProjectSummaryDto[]> {
     let published = await this.proposalRepository.findAll(ProjectStatus.PUBLISHED);
 
-    if (filter?.keyword && filter.keyword.trim()) {
-      const kw = filter.keyword.trim().toLowerCase();
+    const rawKeyword = Array.isArray(filter?.keyword)
+      ? filter.keyword[0]
+      : filter?.keyword;
+    if (typeof rawKeyword === 'string' && rawKeyword.trim()) {
+      const kw = rawKeyword.trim().toLowerCase();
       published = published.filter(
         (item) =>
           item.title.toLowerCase().includes(kw) ||
@@ -320,8 +323,11 @@ export class ProjectsService {
       );
     }
 
-    if (filter?.skill && filter.skill.trim()) {
-      const targetSkill = filter.skill.trim().toLowerCase();
+    const rawSkill = Array.isArray(filter?.skill)
+      ? filter.skill[0]
+      : filter?.skill;
+    if (typeof rawSkill === 'string' && rawSkill.trim()) {
+      const targetSkill = rawSkill.trim().toLowerCase();
       published = published.filter((item) =>
         item.requiredSkills.some((s) => s.toLowerCase() === targetSkill),
       );
@@ -390,7 +396,13 @@ export class ProjectsService {
     projectId: string,
   ): Promise<ProjectRecruitmentEligibilityDto> {
     const proposal = await this.proposalRepository.findById(projectId);
-    if (!proposal) {
+    if (
+      !proposal ||
+      proposal.status === ProjectStatus.DRAFT ||
+      proposal.status === ProjectStatus.SUBMITTED ||
+      proposal.status === ProjectStatus.CHANGES_REQUESTED ||
+      proposal.status === ProjectStatus.REJECTED
+    ) {
       throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
     }
 

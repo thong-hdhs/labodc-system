@@ -10,6 +10,10 @@ import {
   formatTaskStatus,
   parseSubmissionContent,
 } from '../tasks/taskUiHelpers';
+import {
+  ParsedTemplateTaskRow,
+  parseTaskTemplateCsv,
+} from '../tasks/csvTemplateParser';
 
 interface TeamMember {
   userId: string;
@@ -142,6 +146,7 @@ export const MentorTeamsPage: React.FC = () => {
   const [newMemberApplications, setNewMemberApplications] = useState<
     Record<string, string>
   >({});
+  const [pendingLeaders, setPendingLeaders] = useState<Record<string, string>>({});
   const [taskDrafts, setTaskDrafts] = useState<
     Record<string, { title: string; description: string; dueAt: string; assignee: string }>
   >({});
@@ -149,6 +154,8 @@ export const MentorTeamsPage: React.FC = () => {
   const [busyKey, setBusyKey] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [importPreview, setImportPreview] = useState<ParsedTemplateTaskRow[]>([]);
+  const [importFileName, setImportFileName] = useState('');
 
   const load = useCallback(async () => {
     if (!accessToken) {
@@ -193,6 +200,11 @@ export const MentorTeamsPage: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setError('');
+    setNotice('');
+  }, [selectedProjectId, activeSection]);
 
   const runAction = async (
     key: string,
@@ -477,33 +489,57 @@ export const MentorTeamsPage: React.FC = () => {
                   </div>
                 )}
                 {team.members.length > 0 && (
-                  <div className="form-field" style={{ maxWidth: 360, paddingTop: 14, borderTop: '1px solid #f0ece3' }}>
+                  <div className="form-field" style={{ maxWidth: 460, paddingTop: 14, borderTop: '1px solid #f0ece3' }}>
                     <label htmlFor={`assign-leader-${project.id}`}>Bổ nhiệm / Thay đổi Trưởng nhóm</label>
-                    <select
-                      id={`assign-leader-${project.id}`}
-                      aria-label={`Chọn Leader cho ${project.title}`}
-                      value=""
-                      onChange={(event) => {
-                        const userId = event.target.value;
-                        if (!userId) return;
-                        void runAction(
-                          `leader-${project.id}`,
-                          () =>
-                            apiRequest(`/mentor/teams/${team.id}/leader`, accessToken!, {
-                              method: 'POST',
-                              body: JSON.stringify({ userId }),
-                            }),
-                          'Đã bổ nhiệm Leader.',
-                        );
-                      }}
-                    >
-                      <option value="">Chọn thành viên làm Trưởng nhóm...</option>
-                      {team.members.map((member) => (
-                        <option key={member.userId} value={member.userId}>
-                          {member.fullName} {member.role === 'LEADER' ? '(Đang là Trưởng nhóm)' : ''}
-                        </option>
-                      ))}
-                    </select>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <select
+                        id={`assign-leader-${project.id}`}
+                        aria-label={`Chọn Leader cho ${project.title}`}
+                        style={{ flex: '1 1 240px' }}
+                        value={pendingLeaders[project.id] ?? ''}
+                        onChange={(event) =>
+                          setPendingLeaders((current) => ({
+                            ...current,
+                            [project.id]: event.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Chọn thành viên làm Trưởng nhóm...</option>
+                        {team.members.map((member) => (
+                          <option key={member.userId} value={member.userId}>
+                            {member.fullName} {member.role === 'LEADER' ? '(Đang là Trưởng nhóm)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="button button-primary button-sm"
+                        style={{ whiteSpace: 'nowrap' }}
+                        disabled={!pendingLeaders[project.id] || busyKey === `leader-${project.id}`}
+                        onClick={() => {
+                          const userId = pendingLeaders[project.id];
+                          if (!userId) return;
+                          const chosen = team.members.find((m) => m.userId === userId);
+                          const confirmed = window.confirm(
+                            `Xác nhận bổ nhiệm "${chosen?.fullName ?? 'sinh viên này'}" làm Trưởng nhóm cho dự án ${project.code}?`,
+                          );
+                          if (!confirmed) return;
+                          void runAction(
+                            `leader-${project.id}`,
+                            () =>
+                              apiRequest(`/mentor/teams/${team.id}/leader`, accessToken!, {
+                                method: 'POST',
+                                body: JSON.stringify({ userId }),
+                              }),
+                            `Đã bổ nhiệm ${chosen?.fullName ?? 'Trưởng nhóm'} thành công.`,
+                          ).then(() => {
+                            setPendingLeaders((current) => ({ ...current, [project.id]: '' }));
+                          });
+                        }}
+                      >
+                        {busyKey === `leader-${project.id}` ? 'Đang lưu...' : 'Xác nhận bổ nhiệm'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -525,9 +561,173 @@ export const MentorTeamsPage: React.FC = () => {
 
             {activeSection === 'tasks' && (
               <section className="section-card">
-                <div className="section-card-header">
+                <div className="lab-admin-card-header" style={{ marginBottom: 14 }}>
                   <h2>Lập kế hoạch &amp; Giao công việc</h2>
+                  <div className="btn-group" style={{ marginTop: 0 }}>
+                    {taskTemplate && (
+                      <button
+                        type="button"
+                        className="button button-outline button-sm"
+                        onClick={async () => {
+                          if (!accessToken) return;
+                          const res = await fetch(
+                            `${API_BASE}/templates/${encodeURIComponent(taskTemplate.id)}/download`,
+                            { headers: { Authorization: `Bearer ${accessToken}` } },
+                          );
+                          if (!res.ok) return;
+                          const blob = await res.blob();
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = taskTemplate.documentName.endsWith('.csv')
+                            ? taskTemplate.documentName
+                            : `${taskTemplate.id.toLowerCase()}.csv`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                      >
+                        Tải biểu mẫu Excel/CSV
+                      </button>
+                    )}
+                    {team?.status === 'ACTIVE' && taskTemplate && (
+                      <label
+                        className="button button-secondary button-sm"
+                        style={{ cursor: 'pointer', margin: 0 }}
+                      >
+                        Nhập phân rã từ CSV
+                        <input
+                          type="file"
+                          accept=".csv,text/csv"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setImportFileName(file.name);
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              const parsed = parseTaskTemplateCsv(String(reader.result ?? ''));
+                              if (parsed.length === 0) {
+                                setError('File CSV không có dòng công việc hợp lệ (cần có cột title).');
+                                setImportPreview([]);
+                              } else {
+                                setError('');
+                                setImportPreview(parsed);
+                              }
+                            };
+                            reader.readAsText(file, 'UTF-8');
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    )}
+                    {team && tasks.length > 0 && (
+                      <button
+                        type="button"
+                        className="button button-outline button-sm"
+                        onClick={async () => {
+                          if (!accessToken) return;
+                          const res = await fetch(
+                            `${API_BASE}/mentor/projects/${encodeURIComponent(project.id)}/tasks/export-csv`,
+                            { headers: { Authorization: `Bearer ${accessToken}` } },
+                          );
+                          if (!res.ok) return;
+                          const blob = await res.blob();
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `labodc-tasks-${project.code}.csv`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                      >
+                        Xuất bảng theo dõi CSV
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {importPreview.length > 0 && taskTemplate && (
+                  <div
+                    style={{
+                      marginBottom: 18,
+                      padding: 16,
+                      borderRadius: 12,
+                      background: '#fbfaf6',
+                      border: '1px solid var(--line)',
+                    }}
+                  >
+                    <div className="lab-admin-card-header" style={{ marginBottom: 10 }}>
+                      <h3 style={{ margin: 0, fontSize: 15 }}>
+                        Xem trước phân rã từ {importFileName} ({importPreview.length} công việc)
+                      </h3>
+                      <div className="btn-group" style={{ marginTop: 0 }}>
+                        <button
+                          type="button"
+                          className="button button-primary button-sm"
+                          disabled={busyKey === `import-${project.id}`}
+                          onClick={() =>
+                            void runAction(
+                              `import-${project.id}`,
+                              async () => {
+                                await apiRequest(
+                                  `/mentor/projects/${project.id}/tasks/import-template`,
+                                  accessToken!,
+                                  {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                      templateId: taskTemplate.id,
+                                      templateVersion: taskTemplate.version,
+                                      items: importPreview,
+                                    }),
+                                  },
+                                );
+                                setImportPreview([]);
+                                setImportFileName('');
+                              },
+                              `Đã phân rã & tạo thành công ${importPreview.length} công việc từ biểu mẫu chuẩn LabOdc.`,
+                            )
+                          }
+                        >
+                          Xác nhận tạo {importPreview.length} công việc
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-outline button-sm"
+                          onClick={() => {
+                            setImportPreview([]);
+                            setImportFileName('');
+                          }}
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Tiêu đề công việc</th>
+                            <th>Mô tả &amp; Đầu ra</th>
+                            <th>Hạn chót</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {importPreview.map((row, idx) => (
+                            <tr key={`${row.title}-${idx}`}>
+                              <td className="tnum">{idx + 1}</td>
+                              <td><strong>{row.title}</strong></td>
+                              <td>{row.description || row.deliverable || '—'}</td>
+                              <td className="tnum">
+                                {row.dueAt ? new Date(row.dueAt).toLocaleDateString('vi-VN') : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
                 {team?.status === 'ACTIVE' && taskTemplate ? (
               <form
                 className="form-grid"
@@ -675,7 +875,7 @@ export const MentorTeamsPage: React.FC = () => {
         .ops-warning{padding:10px;background:#fff7ed;border-left:4px solid #f59e0b}
         .ops-alert{color:#991b1b;background:#fee2e2;padding:10px}
         .ops-notice{color:#166534;background:#dcfce7;padding:10px}
-        button{margin:4px;padding:7px 10px;cursor:pointer}
+        .ops-page button{margin:4px;padding:7px 10px;cursor:pointer}
       `}</style>
     </main>
   );
@@ -815,7 +1015,8 @@ const TaskCard: React.FC<TaskCardProps> = ({
         );
       })}
       <FileAttachmentsPanel category="TASK_DOCUMENT" taskId={task.id} />
-      {task.status === 'SUBMITTED_FOR_REVIEW' && (
+      {(task.status === 'SUBMITTED_FOR_REVIEW' ||
+        task.milestones.some((m) => m.status === 'SUBMITTED_FOR_REVIEW')) && (
         <div className="ops-inline">
           <input
             aria-label={`Ghi chú phản hồi ${task.title}`}
@@ -823,44 +1024,48 @@ const TaskCard: React.FC<TaskCardProps> = ({
             onChange={(event) => setReviewNote(event.target.value)}
             placeholder="Ghi chú bắt buộc nếu yêu cầu sửa"
           />
-          <button
-            type="button"
-            className="button button-success button-sm"
-            onClick={() =>
-              void onAction(
-                `review-${task.id}`,
-                () =>
-                  apiRequest(`/mentor/tasks/${task.id}/review`, token, {
-                    method: 'POST',
-                    body: JSON.stringify({ decision: 'APPROVE' }),
-                  }),
-                'Đã duyệt đầu ra; task hoàn tất.',
-              )
-            }
-          >
-            Duyệt hoàn thành
-          </button>
-          <button
-            type="button"
-            className="button button-outline button-sm"
-            disabled={!reviewNote.trim()}
-            onClick={() =>
-              void onAction(
-                `review-${task.id}`,
-                () =>
-                  apiRequest(`/mentor/tasks/${task.id}/review`, token, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      decision: 'REQUEST_CHANGES',
-                      note: reviewNote,
-                    }),
-                  }),
-                'Đã yêu cầu chỉnh sửa.',
-              )
-            }
-          >
-            Yêu cầu chỉnh sửa
-          </button>
+          {task.status === 'SUBMITTED_FOR_REVIEW' && (
+            <>
+              <button
+                type="button"
+                className="button button-success button-sm"
+                onClick={() =>
+                  void onAction(
+                    `review-${task.id}`,
+                    () =>
+                      apiRequest(`/mentor/tasks/${task.id}/review`, token, {
+                        method: 'POST',
+                        body: JSON.stringify({ decision: 'APPROVE' }),
+                      }),
+                    'Đã duyệt đầu ra; task hoàn tất.',
+                  )
+                }
+              >
+                Duyệt hoàn thành
+              </button>
+              <button
+                type="button"
+                className="button button-outline button-sm"
+                disabled={!reviewNote.trim()}
+                onClick={() =>
+                  void onAction(
+                    `review-${task.id}`,
+                    () =>
+                      apiRequest(`/mentor/tasks/${task.id}/review`, token, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          decision: 'REQUEST_CHANGES',
+                          note: reviewNote,
+                        }),
+                      }),
+                    'Đã yêu cầu chỉnh sửa.',
+                  )
+                }
+              >
+                Yêu cầu chỉnh sửa
+              </button>
+            </>
+          )}
         </div>
       )}
       <TaskProgressTimeline

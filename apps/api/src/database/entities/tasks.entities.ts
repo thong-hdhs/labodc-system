@@ -3,6 +3,8 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -11,7 +13,11 @@ import {
   TaskStateEvent,
   TaskStatus,
   TaskSubmissionEntity,
+  TemplateApprovalStatus,
+  TemplateKind,
 } from '../../tasks/task.types';
+import { ProjectProposalOrmEntity } from './projects.entities';
+import { TeamOrmEntity } from './teams.entities';
 
 @Entity('project_tasks')
 export class TaskOrmEntity {
@@ -22,9 +28,17 @@ export class TaskOrmEntity {
   @Column({ name: 'project_id', type: 'uuid' })
   projectId!: string;
 
+  @ManyToOne(() => ProjectProposalOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'project_id' })
+  project?: ProjectProposalOrmEntity;
+
   @Index()
   @Column({ name: 'team_id', type: 'uuid' })
   teamId!: string;
+
+  @ManyToOne(() => TeamOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'team_id' })
+  team?: TeamOrmEntity;
 
   @Column({ type: 'varchar', length: 255 })
   title!: string;
@@ -46,6 +60,10 @@ export class TaskOrmEntity {
 
   @Column({ name: 'template_id', type: 'varchar', length: 64 })
   templateId!: string;
+
+  @ManyToOne(() => TaskTemplateOrmEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'template_id' })
+  template?: unknown;
 
   @Column({ name: 'template_version', type: 'varchar', length: 64 })
   templateVersion!: string;
@@ -95,4 +113,34 @@ export class TaskStateEventOrmEntity {
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
+}
+
+@Entity('task_templates')
+export class TaskTemplateOrmEntity {
+  @Column({ primary: true, type: 'varchar', length: 64 })
+  id!: string;
+
+  @Column({ type: 'varchar', length: 200 })
+  name!: string;
+
+  @Column({ type: 'varchar', length: 24 })
+  kind!: TemplateKind;
+
+  @Column({ type: 'varchar', length: 64 })
+  version!: string;
+
+  @Column({ name: 'approval_status', type: 'varchar', length: 32, default: 'APPROVED' })
+  approvalStatus!: TemplateApprovalStatus;
+
+  @Column({ name: 'document_name', type: 'varchar', length: 200 })
+  documentName!: string;
+
+  @Column({ name: 'file_reference', type: 'text', nullable: true })
+  fileReference!: string | null;
+
+  @Column({ name: 'required_fields', type: 'jsonb', default: () => "'[]'" })
+  requiredFields!: string[];
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
 }

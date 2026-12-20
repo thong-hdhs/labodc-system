@@ -10,6 +10,13 @@ set -euo pipefail
 #   0 2 * * * cd /opt/labodc && ./scripts/backup-db.sh >> /var/log/labodc-backup.log 2>&1
 # ==============================================================================
 
+if [ -f ".env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+fi
+
 CONTAINER_NAME="${POSTGRES_CONTAINER:-labodc-postgres}"
 DB_USER="${POSTGRES_USER:-labodc}"
 DB_NAME="${POSTGRES_DB:-labodc_db}"
@@ -24,7 +31,7 @@ DUMP_FILE="${BACKUP_DIR}/labodc_${TIMESTAMP}.dump"
 
 echo "[$(date -Iseconds)] Bắt đầu sao lưu database '${DB_NAME}' từ container '${CONTAINER_NAME}'..."
 
-docker exec -t "$CONTAINER_NAME" pg_dump \
+docker exec "$CONTAINER_NAME" pg_dump \
   -U "$DB_USER" \
   -d "$DB_NAME" \
   --clean --if-exists --no-owner --no-privileges \

@@ -3,6 +3,8 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryColumn,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
@@ -13,6 +15,8 @@ import {
   InterviewOutcome,
   MentorInvitationStatus,
 } from '../../applications/application.types';
+import { UserOrmEntity } from './auth.entities';
+import { ProjectProposalOrmEntity } from './projects.entities';
 
 @Entity('applications')
 export class ApplicationOrmEntity {
@@ -23,12 +27,23 @@ export class ApplicationOrmEntity {
   @Column({ name: 'project_id', type: 'uuid' })
   projectId!: string;
 
+  @ManyToOne(() => ProjectProposalOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'project_id' })
+  project?: ProjectProposalOrmEntity;
+
   @Index()
   @Column({ name: 'applicant_user_id', type: 'uuid' })
   applicantUserId!: string;
 
+  @ManyToOne(() => UserOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'applicant_user_id' })
+  applicant?: UserOrmEntity;
+
   @Column({ type: 'varchar', length: 24, default: ApplicationStatus.SUBMITTED })
   status!: ApplicationStatus;
+
+  @Column({ name: 'cover_letter', type: 'text', nullable: true })
+  coverLetter!: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import {
   TaskOrmEntity,
   TaskStateEventOrmEntity,
+  TaskTemplateOrmEntity,
 } from '../database/entities/tasks.entities';
 import {
   AssignTaskDto,
@@ -20,29 +21,42 @@ import {
   TaskMilestoneEntity,
   TaskStateEvent,
   TaskSubmissionEntity,
+  TemplateApprovalStatus,
+  TemplateKind,
   TemplateMetadata,
+  UpsertTemplateDto,
 } from './task.types';
 
-const DEMO_TEMPLATES: TemplateMetadata[] = [
+const DEFAULT_TEMPLATES: TemplateMetadata[] = [
   {
     id: 'TASK-PLAN',
-    name: 'Kế hoạch công việc',
+    name: 'Kế hoạch công việc chuẩn LabOdc',
     kind: 'TASK',
     version: '1.0.0-demo',
-    approvalStatus: 'DEMO/NOT_APPROVED',
-    documentName: 'task-plan-demo.xlsx',
-    fileReference: null,
+    approvalStatus: 'APPROVED',
+    documentName: 'labodc-task-plan-template.csv',
+    fileReference: '/api/v1/templates/TASK-PLAN/download',
     requiredFields: ['title', 'description', 'dueAt', 'deliverable'],
   },
   {
     id: 'MILESTONE-PLAN',
-    name: 'Kế hoạch cột mốc',
+    name: 'Kế hoạch cột mốc nghiệm thu LabOdc',
     kind: 'MILESTONE',
     version: '1.0.0-demo',
-    approvalStatus: 'DEMO/NOT_APPROVED',
-    documentName: 'milestone-plan-demo.xlsx',
-    fileReference: null,
+    approvalStatus: 'APPROVED',
+    documentName: 'labodc-milestone-plan-template.csv',
+    fileReference: '/api/v1/templates/MILESTONE-PLAN/download',
     requiredFields: ['title', 'description', 'dueAt', 'acceptanceCriteria'],
+  },
+  {
+    id: 'MONTHLY-REPORT',
+    name: 'Biểu mẫu báo cáo tiến độ tháng LabOdc',
+    kind: 'REPORT',
+    version: '1.0.0',
+    approvalStatus: 'APPROVED',
+    documentName: 'labodc-monthly-report-template.csv',
+    fileReference: '/api/v1/templates/MONTHLY-REPORT/download',
+    requiredFields: ['periodStart', 'periodEnd', 'summary', 'progress', 'blockers', 'nextSteps'],
   },
 ];
 
@@ -50,6 +64,9 @@ const DEMO_TEMPLATES: TemplateMetadata[] = [
 export class TaskRepository {
   private readonly tasks = new Map<string, TaskEntity>();
   private readonly stateEvents: TaskStateEvent[] = [];
+  private readonly templates = new Map<string, TemplateMetadata>(
+    DEFAULT_TEMPLATES.map((t) => [t.id, { ...t, requiredFields: [...t.requiredFields] }]),
+  );
 
   constructor(
     @Optional()
@@ -58,17 +75,129 @@ export class TaskRepository {
     @Optional()
     @InjectRepository(TaskStateEventOrmEntity)
     private readonly eventRepo?: Repository<TaskStateEventOrmEntity>,
+    @Optional()
+    @InjectRepository(TaskTemplateOrmEntity)
+    private readonly templateRepo?: Repository<TaskTemplateOrmEntity>,
   ) {}
 
-  listTemplates(): TemplateMetadata[] {
-    return DEMO_TEMPLATES.map((template) => ({
+  private async ensureDefaultTemplatesSeeded(): Promise<void> {
+    if (!this.templateRepo) return;
+    const count = await this.templateRepo.count();
+    if (count > 0) return;
+    for (const tpl of DEFAULT_TEMPLATES) {
+      await this.templateRepo.save(
+        this.templateRepo.create({
+          id: tpl.id,
+          name: tpl.name,
+          kind: tpl.kind,
+          version: tpl.version,
+          approvalStatus: tpl.approvalStatus,
+          documentName: tpl.documentName,
+          fileReference: tpl.fileReference,
+          requiredFields: tpl.requiredFields,
+        }),
+      );
+    }
+  }
+
+  async listTemplates(includeArchived = false): Promise<TemplateMetadata[]> {
+    if (this.templateRepo) {
+      await this.ensureDefaultTemplatesSeeded();
+      const rows = await this.templateRepo.find({ order: { id: 'ASC' } });
+      const mapped = rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        version: row.version,
+        approvalStatus: row.approvalStatus,
+        documentName: row.documentName,
+        fileReference: row.fileReference ?? `/api/v1/templates/${encodeURIComponent(row.id)}/download`,
+        requiredFields: Array.isArray(row.requiredFields) ? [...row.requiredFields] : [],
+        updatedAt: row.updatedAt?.toISOString(),
+      }));
+      return includeArchived
+        ? mapped
+        : mapped.filter((t) => t.approvalStatus !== 'ARCHIVED');
+    }
+    const all = Array.from(this.templates.values()).map((template) => ({
       ...template,
       requiredFields: [...template.requiredFields],
     }));
+    return includeArchived
+      ? all
+      : all.filter((t) => t.approvalStatus !== 'ARCHIVED');
   }
 
-  findTemplate(id: string): TemplateMetadata | null {
-    return DEMO_TEMPLATES.find((template) => template.id === id) ?? null;
+  async findTemplate(id: string): Promise<TemplateMetadata | null> {
+    const all = await this.listTemplates(true);
+    return all.find((template) => template.id === id) ?? null;
+  }
+
+  async upsertTemplate(dto: UpsertTemplateDto): Promise<TemplateMetadata> {
+    const cleanId = dto.id.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '-');
+    const record: TemplateMetadata = {
+      id: cleanId,
+      name: dto.name.trim(),
+      kind: dto.kind,
+      version: dto.version.trim(),
+      approvalStatus: dto.approvalStatus ?? 'APPROVED',
+      documentName: dto.documentName.trim() || `${cleanId.toLowerCase()}.csv`,
+      fileReference: `/api/v1/templates/${encodeURIComponent(cleanId)}/download`,
+      requiredFields:
+        dto.requiredFields && dto.requiredFields.length > 0
+          ? dto.requiredFields.map((f) => f.trim()).filter(Boolean)
+          : ['title', 'description', 'dueAt'],
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (this.templateRepo) {
+      await this.ensureDefaultTemplatesSeeded();
+      const saved = await this.templateRepo.save(
+        this.templateRepo.create({
+          id: record.id,
+          name: record.name,
+          kind: record.kind,
+          version: record.version,
+          approvalStatus: record.approvalStatus,
+          documentName: record.documentName,
+          fileReference: record.fileReference,
+          requiredFields: record.requiredFields,
+        }),
+      );
+      return {
+        id: saved.id,
+        name: saved.name,
+        kind: saved.kind,
+        version: saved.version,
+        approvalStatus: saved.approvalStatus,
+        documentName: saved.documentName,
+        fileReference: saved.fileReference,
+        requiredFields: saved.requiredFields,
+        updatedAt: saved.updatedAt.toISOString(),
+      };
+    }
+
+    this.templates.set(record.id, record);
+    return record;
+  }
+
+  async updateTemplateStatus(
+    id: string,
+    status: TemplateApprovalStatus,
+  ): Promise<TemplateMetadata> {
+    const existing = await this.findTemplate(id);
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy biểu mẫu ${id}.`);
+    }
+    return this.upsertTemplate({
+      id: existing.id,
+      name: existing.name,
+      kind: existing.kind,
+      version: existing.version,
+      documentName: existing.documentName,
+      requiredFields: existing.requiredFields,
+      approvalStatus: status,
+    });
   }
 
   async create(
@@ -446,9 +575,18 @@ export class TaskRepository {
     }));
   }
 
-  validateTemplate(id: string, version: string, kind: 'TASK' | 'MILESTONE') {
-    const template = this.findTemplate(id);
-    if (!template || template.kind !== kind || template.version !== version) {
+  async validateTemplate(
+    id: string,
+    version: string,
+    kind: TemplateKind,
+  ): Promise<TemplateMetadata> {
+    const template = await this.findTemplate(id);
+    if (
+      !template ||
+      template.approvalStatus === 'ARCHIVED' ||
+      template.kind !== kind ||
+      template.version !== version
+    ) {
       throw new ConflictException({
         code: 'TEMPLATE_VERSION_NOT_AVAILABLE',
         message: 'Template hoặc phiên bản không tồn tại/không còn hợp lệ.',

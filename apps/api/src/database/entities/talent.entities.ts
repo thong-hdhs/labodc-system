@@ -3,15 +3,22 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { PortfolioItem } from '../../talent/talent-profile.types';
+import { UserOrmEntity } from './auth.entities';
 
 @Entity('talent_profiles')
 export class TalentProfileOrmEntity {
   @PrimaryColumn({ name: 'user_id', type: 'uuid' })
   userId!: string;
+
+  @ManyToOne(() => UserOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'user_id' })
+  user?: UserOrmEntity;
 
   @Column({ type: 'varchar', length: 255 })
   email!: string;

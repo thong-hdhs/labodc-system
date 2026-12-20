@@ -61,7 +61,13 @@ export class FilesController {
   }
 
   @Get('reports/:reportId/files')
-  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER, UserRole.MENTOR, UserRole.LAB_ADMIN)
+  @Roles(
+    UserRole.TALENT,
+    UserRole.TALENT_LEADER,
+    UserRole.MENTOR,
+    UserRole.LAB_ADMIN,
+    UserRole.ENTERPRISE,
+  )
   listReportFiles(
     @CurrentUser() user: JwtPayload,
     @Param('reportId') reportId: string,
@@ -70,7 +76,13 @@ export class FilesController {
   }
 
   @Get('files/:fileId/download')
-  @Roles(UserRole.TALENT, UserRole.TALENT_LEADER, UserRole.MENTOR, UserRole.LAB_ADMIN)
+  @Roles(
+    UserRole.TALENT,
+    UserRole.TALENT_LEADER,
+    UserRole.MENTOR,
+    UserRole.LAB_ADMIN,
+    UserRole.ENTERPRISE,
+  )
   getDownloadUrl(
     @CurrentUser() user: JwtPayload,
     @Param('fileId') fileId: string,

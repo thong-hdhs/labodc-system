@@ -32,6 +32,9 @@ export class UserOrmEntity {
   @Column({ name: 'token_revoked_at', type: 'timestamptz', nullable: true })
   tokenRevokedAt!: Date | null;
 
+  @Column({ name: 'token_version', type: 'int', default: 1 })
+  tokenVersion!: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

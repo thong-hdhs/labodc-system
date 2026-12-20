@@ -66,6 +66,9 @@ export const ProjectSettlementPanel: React.FC<{ defaultProjectId?: string }> = (
   useEffect(() => {
     if (defaultProjectId) {
       setProjectId(defaultProjectId);
+      setCertificate(null);
+      setStatusMsg(null);
+      setErrorMsg(null);
     }
   }, [defaultProjectId]);
 

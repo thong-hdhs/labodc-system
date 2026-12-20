@@ -3,6 +3,8 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -11,6 +13,7 @@ import {
   TeamMemberEntity,
   TeamStatus,
 } from '../../teams/team.types';
+import { ProjectProposalOrmEntity } from './projects.entities';
 
 @Entity('project_teams')
 export class TeamOrmEntity {
@@ -20,6 +23,10 @@ export class TeamOrmEntity {
   @Index({ unique: true })
   @Column({ name: 'project_id', type: 'uuid', unique: true })
   projectId!: string;
+
+  @ManyToOne(() => ProjectProposalOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'project_id' })
+  project?: ProjectProposalOrmEntity;
 
   @Column({ type: 'varchar', length: 24, default: 'FORMING' })
   status!: TeamStatus;
@@ -45,6 +52,10 @@ export class TeamAuditEventOrmEntity {
   @Index()
   @Column({ name: 'team_id', type: 'uuid' })
   teamId!: string;
+
+  @ManyToOne(() => TeamOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'team_id' })
+  team?: TeamOrmEntity;
 
   @Column({ name: 'actor_user_id', type: 'uuid' })
   actorUserId!: string;

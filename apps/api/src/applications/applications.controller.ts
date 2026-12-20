@@ -16,6 +16,7 @@ import {
   DecideApplicationDto,
   InviteMentorDto,
   RecordInterviewResultDto,
+  SubmitApplicationDto,
 } from './application.types';
 
 @Controller('api/v1')
@@ -29,8 +30,9 @@ export class ApplicationsController {
   submit(
     @CurrentUser() user: JwtPayload,
     @Param('projectId') projectId: string,
+    @Body() body?: SubmitApplicationDto,
   ) {
-    return this.applicationsService.submit(user, projectId);
+    return this.applicationsService.submit(user, projectId, body?.coverLetter);
   }
 
   @Get('talent/me/applications')

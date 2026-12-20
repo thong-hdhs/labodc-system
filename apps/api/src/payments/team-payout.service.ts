@@ -10,10 +10,14 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
+import { AuthService } from '../auth/auth.service';
 import {
   DisbursementPayoutOrderOrmEntity,
+  ProjectMilestoneOrmEntity,
   TeamMemberPayoutAllocationOrmEntity,
 } from '../database/entities/payments.entities';
+import { TeamAllocationProposalOrmEntity } from '../database/entities/reports.entities';
+import { MentorAssignmentRepository } from '../applications/mentor-assignment.repository';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
 import { TeamRepository } from '../teams/team.repository';
 import { FinanceEscrowService } from './finance-escrow.service';
@@ -52,7 +56,112 @@ export class TeamPayoutService {
     private readonly payoutOrderRepo?: Repository<DisbursementPayoutOrderOrmEntity>,
     @Optional()
     private readonly teamRepository?: TeamRepository,
+    @Optional()
+    private readonly mentorAssignmentRepository?: MentorAssignmentRepository,
+    @Optional()
+    @InjectRepository(TeamAllocationProposalOrmEntity)
+    private readonly proposalAllocRepo?: Repository<TeamAllocationProposalOrmEntity>,
+    @Optional()
+    private readonly authService?: AuthService,
+    @Optional()
+    @InjectRepository(ProjectMilestoneOrmEntity)
+    private readonly milestoneRepo?: Repository<ProjectMilestoneOrmEntity>,
   ) {}
+
+  async getProjectTeamPayoutContext(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<{
+    hasTeam: boolean;
+    teamId: string | null;
+    approvedProposalId: string | null;
+    members: MemberContributionInputDto[];
+  }> {
+    const project = await this.proposalRepository.findById(projectId);
+    if (!project) {
+      throw new NotFoundException(`Không tìm thấy dự án ${projectId}.`);
+    }
+    if (
+      user.role === UserRole.ENTERPRISE &&
+      project.ownerUserId !== user.sub
+    ) {
+      throw new ForbiddenException(
+        'Doanh nghiệp không được xem thông tin phân bổ của dự án khác.',
+      );
+    }
+
+    const team = await this.teamRepository?.findByProject(projectId);
+    if (!team || team.members.length === 0) {
+      return {
+        hasTeam: false,
+        teamId: null,
+        approvedProposalId: null,
+        members: [],
+      };
+    }
+
+    let approvedProposal: TeamAllocationProposalOrmEntity | null = null;
+    if (this.proposalAllocRepo) {
+      approvedProposal = await this.proposalAllocRepo.findOne({
+        where: { projectId, teamId: team.id, status: 'APPROVED' },
+        order: { updatedAt: 'DESC' },
+      });
+    }
+
+    const approvedMap = new Map<string, number>();
+    if (approvedProposal && Array.isArray(approvedProposal.allocations)) {
+      for (const item of approvedProposal.allocations) {
+        approvedMap.set(item.userId, Math.floor(Number(item.shareBps) / 100));
+      }
+    }
+
+    const baseEqual = Math.floor(100 / team.members.length);
+    const equalRemainder = 100 - baseEqual * team.members.length;
+    const rawApprovedSum = team.members.reduce(
+      (sum, m) => sum + (approvedMap.get(m.userId) ?? 0),
+      0,
+    );
+    // Chỉ sử dụng tỷ lệ đã duyệt nếu bao phủ đủ thành viên hiện tại và tổng bps nằm trong [98..100] (sai số làm tròn floor)
+    const hasApprovedAll =
+      approvedProposal !== null &&
+      team.members.every((m) => approvedMap.has(m.userId)) &&
+      rawApprovedSum >= 98 &&
+      rawApprovedSum <= 100;
+    const approvedRemainder = hasApprovedAll ? 100 - rawApprovedSum : 0;
+
+    const members: MemberContributionInputDto[] = await Promise.all(
+      team.members.map(async (m, idx) => {
+        const isLeader = m.role === 'LEADER';
+        const isRemainderHolder =
+          isLeader ||
+          (!team.members.some((x) => x.role === 'LEADER') && idx === 0);
+        let displayName = '';
+        if (this.authService) {
+          const foundUser = await this.authService.findUserById(m.userId);
+          if (foundUser?.fullName) displayName = foundUser.fullName;
+        }
+        const pct = hasApprovedAll
+          ? (approvedMap.get(m.userId) ?? 0) +
+            (isRemainderHolder ? approvedRemainder : 0)
+          : isRemainderHolder
+            ? baseEqual + equalRemainder
+            : baseEqual;
+        return {
+          memberUserId: m.userId,
+          memberName: displayName || `Thành viên ${idx + 1}`,
+          memberRole: isLeader ? 'TALENT_LEADER' : 'TALENT',
+          contributionPercentage: pct,
+        };
+      }),
+    );
+
+    return {
+      hasTeam: true,
+      teamId: team.id,
+      approvedProposalId: hasApprovedAll ? approvedProposal?.id ?? null : null,
+      members,
+    };
+  }
 
   calculateTeam70MemberSplit(
     teamPool70AmountVnd: number,
@@ -190,12 +299,37 @@ export class TeamPayoutService {
     const found = await this.findMilestoneAcrossProjects(user, milestoneId);
     const { project, milestone } = found;
 
-    if (user.role === UserRole.TALENT) {
-      const team = await this.teamRepository?.findByProject(project.id);
-      const member = team?.members.find((m) => m.userId === user.sub);
-      if (!member || member.role !== 'LEADER') {
+    const projectTeam = this.teamRepository
+      ? await this.teamRepository.findByProject(project.id)
+      : null;
+
+    if (
+      (user.role === UserRole.TALENT || user.role === UserRole.TALENT_LEADER) &&
+      this.teamRepository
+    ) {
+      if (
+        (this.allocationRepo && !projectTeam) ||
+        (projectTeam &&
+          !projectTeam.members.some(
+            (m) => m.userId === user.sub && m.role === 'LEADER',
+          ))
+      ) {
         throw new ForbiddenException(
-          'Chỉ thành viên giữ vai trò Leader của nhóm mới được phép phân bổ quỹ thù lao 70%.',
+          'Chỉ thành viên giữ vai trò Leader của nhóm dự án này mới được phép phân bổ quỹ thù lao 70%.',
+        );
+      }
+    }
+
+    if (user.role === UserRole.MENTOR && this.mentorAssignmentRepository) {
+      const assignment = await this.mentorAssignmentRepository.findByProject(
+        project.id,
+      );
+      if (
+        (this.allocationRepo && !assignment) ||
+        (assignment && assignment.mentorUserId !== user.sub)
+      ) {
+        throw new ForbiddenException(
+          'Mentor không được phân công hướng dẫn dự án này.',
         );
       }
     }
@@ -218,6 +352,19 @@ export class TeamPayoutService {
 
     if (!dto || typeof dto !== 'object') {
       throw new BadRequestException('Dữ liệu phân bổ thành viên không hợp lệ.');
+    }
+
+    // Đối chiếu thành viên thực tế thuộc Team của dự án (ngăn chia quỹ 70% cho người ngoài nhóm)
+    if (projectTeam && projectTeam.members.length > 0 && Array.isArray(dto.members)) {
+      const validMemberIds = new Set(projectTeam.members.map((m) => m.userId));
+      const invalidMembers = dto.members.filter(
+        (m) => !validMemberIds.has(String(m?.memberUserId || '').trim()),
+      );
+      if (invalidMembers.length > 0) {
+        throw new BadRequestException(
+          `Danh sách phân bổ chứa thành viên không thuộc nhóm dự án (${invalidMembers.map((m) => m.memberUserId).join(', ')}).`,
+        );
+      }
     }
 
     const split702010 = this.financeEscrowService.calculateRevenueSplit(
@@ -249,23 +396,30 @@ export class TeamPayoutService {
       }));
       this.allocationsByMilestoneId.set(milestone.id, allocations);
     } else {
-      await this.allocationRepo.delete({ milestoneId: milestone.id });
-      const saved = await this.allocationRepo.save(
-        splitCalc.items.map((item) =>
-          this.allocationRepo!.create({
-            id: randomUUID(),
-            projectId: project.id,
+      const saved = await this.allocationRepo.manager.transaction(
+        async (mgr) => {
+          await mgr.delete(TeamMemberPayoutAllocationOrmEntity, {
             milestoneId: milestone.id,
-            memberUserId: item.memberUserId,
-            memberName: item.memberName,
-            memberRole: item.memberRole,
-            contributionPercentage: item.contributionPercentage,
-            allocatedAmount: item.allocatedAmount,
-            remainderAbsorbed: item.remainderAbsorbed,
-            currency: 'VND',
-            createdBy: user.sub,
-          }),
-        ),
+          });
+          return mgr.save(
+            TeamMemberPayoutAllocationOrmEntity,
+            splitCalc.items.map((item) =>
+              mgr.create(TeamMemberPayoutAllocationOrmEntity, {
+                id: randomUUID(),
+                projectId: project.id,
+                milestoneId: milestone.id,
+                memberUserId: item.memberUserId,
+                memberName: item.memberName,
+                memberRole: item.memberRole,
+                contributionPercentage: item.contributionPercentage,
+                allocatedAmount: item.allocatedAmount,
+                remainderAbsorbed: item.remainderAbsorbed,
+                currency: 'VND',
+                createdBy: user.sub,
+              }),
+            ),
+          );
+        },
       );
       allocations = saved.map((row) => this.toAllocationEntity(row));
     }
@@ -482,7 +636,6 @@ export class TeamPayoutService {
     user: JwtPayload,
     milestoneId: string,
   ) {
-    const allProjects = await this.proposalRepository.findAll();
     const sysReader: JwtPayload = {
       sub: user.sub,
       email: user.email,
@@ -490,6 +643,29 @@ export class TeamPayoutService {
       status: user.status,
     };
 
+    if (this.milestoneRepo) {
+      const row = await this.milestoneRepo.findOne({
+        where: { id: milestoneId },
+      });
+      if (!row) {
+        throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
+      }
+      const proj = await this.proposalRepository.findById(row.projectId);
+      if (!proj) {
+        throw new NotFoundException(`Không tìm thấy dự án ${row.projectId}.`);
+      }
+      const ledger = await this.financeEscrowService.getProjectFinanceLedger(
+        sysReader,
+        proj.id,
+      );
+      const foundMs = ledger.milestones.find((m) => m.id === milestoneId);
+      if (foundMs) {
+        return { project: proj, milestone: foundMs };
+      }
+      throw new NotFoundException(`Không tìm thấy cột mốc ${milestoneId}.`);
+    }
+
+    const allProjects = await this.proposalRepository.findAll();
     for (const proj of allProjects) {
       const ledger = await this.financeEscrowService.getProjectFinanceLedger(
         sysReader,

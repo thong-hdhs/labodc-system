@@ -3,10 +3,13 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { EnterpriseVerificationStatus } from '../../enterprise/enterprise-profile.types';
+import { UserOrmEntity } from './auth.entities';
 
 @Entity('enterprise_profiles')
 export class EnterpriseProfileOrmEntity {
@@ -16,6 +19,10 @@ export class EnterpriseProfileOrmEntity {
   @Index({ unique: true })
   @Column({ name: 'owner_user_id', type: 'uuid', unique: true })
   ownerUserId!: string;
+
+  @ManyToOne(() => UserOrmEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'owner_user_id' })
+  ownerUser?: UserOrmEntity;
 
   @Column({ name: 'company_name', type: 'varchar', length: 255 })
   companyName!: string;

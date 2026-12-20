@@ -16,8 +16,10 @@ $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $sqlFile = Join-Path $BackupDir "labodc_$stamp.sql"
 $dumpFile = Join-Path $BackupDir "labodc_$stamp.dump"
 
-Write-Host "Đang xuất SQL backup -> $sqlFile ..."
-docker exec $ContainerName pg_dump -U $DbUser -d $DbName --clean --if-exists --no-owner --no-privileges | Set-Content -Path $sqlFile -Encoding UTF8
+Write-Host "Đang xuất SQL backup (UTF-8 không BOM, tương thích Linux psql) -> $sqlFile ..."
+docker exec $ContainerName pg_dump -U $DbUser -d $DbName --clean --if-exists --no-owner --no-privileges -f "/tmp/labodc_$stamp.sql"
+docker cp "${ContainerName}:/tmp/labodc_$stamp.sql" $sqlFile
+docker exec $ContainerName rm -f "/tmp/labodc_$stamp.sql"
 
 Write-Host "Đang xuất Custom Format backup -> $dumpFile ..."
 docker exec $ContainerName pg_dump -U $DbUser -d $DbName -Fc --no-owner --no-privileges -f "/tmp/labodc_$stamp.dump"

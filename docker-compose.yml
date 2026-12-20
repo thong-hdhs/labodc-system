@@ -31,6 +31,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-labodc}:${POSTGRES_PASSWORD:-labodc_secret_2026}@postgres:5432/${POSTGRES_DB:-labodc_db}
       DB_SYNCHRONIZE: ${DB_SYNCHRONIZE:-true}
       DB_LOGGING: ${DB_LOGGING:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-labodc_access_secret_prod_2026}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-labodc_refresh_secret_prod_2026}
       INITIAL_SYSADMIN_PASSWORD: ${INITIAL_SYSADMIN_PASSWORD:-ChangeMe_LabOdc@2026!}

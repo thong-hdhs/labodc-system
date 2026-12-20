@@ -24,9 +24,14 @@ export interface ApplicationEntity {
   projectId: string;
   applicantUserId: string;
   status: ApplicationStatus;
+  coverLetter?: string | null;
   createdAt: string;
   updatedAt: string;
   withdrawnAt: string | null;
+}
+
+export interface SubmitApplicationDto {
+  coverLetter?: string;
 }
 
 export interface MentorProjectAssignment {

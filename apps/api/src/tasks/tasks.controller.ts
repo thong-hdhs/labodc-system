@@ -3,19 +3,25 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { JwtPayload, UserRole } from '@labodc/shared-types';
 import { CurrentUser, Roles, RolesGuard } from '../common/guards/roles.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   AssignTaskDto,
+  BulkImportTasksFromTemplateDto,
   CreateMilestoneDto,
   CreateTaskDto,
   ReviewTaskDto,
   SubmitMilestoneDto,
   SubmitTaskDto,
+  TemplateApprovalStatus,
+  UpsertTemplateDto,
 } from './task.types';
 import { TasksService } from './tasks.service';
 
@@ -23,6 +29,56 @@ import { TasksService } from './tasks.service';
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class TasksController {
   constructor(private readonly tasksService: TasksService) {}
+
+  @Get('templates')
+  @Roles(
+    UserRole.SYSTEM_ADMIN,
+    UserRole.LAB_ADMIN,
+    UserRole.MENTOR,
+    UserRole.TALENT,
+    UserRole.TALENT_LEADER,
+  )
+  listPublicTemplates(@CurrentUser() user: JwtPayload) {
+    return this.tasksService.listAllTemplates(user.role === UserRole.SYSTEM_ADMIN);
+  }
+
+  @Get('templates/:templateId/download')
+  @Roles(
+    UserRole.SYSTEM_ADMIN,
+    UserRole.LAB_ADMIN,
+    UserRole.MENTOR,
+    UserRole.TALENT,
+    UserRole.TALENT_LEADER,
+  )
+  async downloadTemplateCsv(
+    @Param('templateId') templateId: string,
+    @Res() res: Response,
+  ) {
+    const { fileName, content } =
+      await this.tasksService.buildTemplateCsvDownload(templateId);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(content);
+  }
+
+  @Post('system-admin/templates')
+  @Roles(UserRole.SYSTEM_ADMIN)
+  upsertSystemTemplate(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: UpsertTemplateDto,
+  ) {
+    return this.tasksService.upsertTemplate(user, dto);
+  }
+
+  @Patch('system-admin/templates/:templateId/status')
+  @Roles(UserRole.SYSTEM_ADMIN)
+  updateSystemTemplateStatus(
+    @CurrentUser() user: JwtPayload,
+    @Param('templateId') templateId: string,
+    @Body() body: { status: TemplateApprovalStatus },
+  ) {
+    return this.tasksService.updateTemplateStatus(user, templateId, body?.status);
+  }
 
   @Get('mentor/projects/:projectId/templates')
   @Roles(UserRole.MENTOR)
@@ -50,6 +106,30 @@ export class TasksController {
     @Body() input: CreateTaskDto,
   ) {
     return this.tasksService.createTask(user, projectId, input);
+  }
+
+  @Post('mentor/projects/:projectId/tasks/import-template')
+  @Roles(UserRole.MENTOR)
+  bulkImportTasksFromTemplate(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Body() input: BulkImportTasksFromTemplateDto,
+  ) {
+    return this.tasksService.bulkImportTasksFromTemplate(user, projectId, input);
+  }
+
+  @Get('mentor/projects/:projectId/tasks/export-csv')
+  @Roles(UserRole.MENTOR)
+  async exportProjectTasksCsv(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Res() res: Response,
+  ) {
+    const { fileName, content } =
+      await this.tasksService.exportProjectTasksCsv(user, projectId);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(content);
   }
 
   @Post('mentor/tasks/:taskId/milestones')

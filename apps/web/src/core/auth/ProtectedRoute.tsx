@@ -126,12 +126,17 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) 
             </div>
           ))}
         </nav>
-        <div className="sidebar-user">
-          <span className="avatar" aria-hidden="true">{initials(user.fullName || user.email)}</span>
-          <span className="sidebar-user-copy">
-            <strong>{user.fullName || 'Người dùng LabODC'}</strong>
-            <small>{getRoleLabel(user.role)}</small>
-          </span>
+        <div className="sidebar-footer">
+          <div className="sidebar-user">
+            <span className="avatar" aria-hidden="true">{initials(user.fullName || user.email)}</span>
+            <span className="sidebar-user-copy">
+              <strong>{user.fullName || 'Người dùng LabODC'}</strong>
+              <small>{getRoleLabel(user.role)}</small>
+            </span>
+          </div>
+          <button className="sidebar-logout" type="button" onClick={() => void logout()}>
+            Đăng xuất
+          </button>
         </div>
       </aside>
       <div className="app-workarea">
@@ -140,7 +145,6 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) 
             <span className="brand-mark" aria-hidden="true">L</span>
             <strong>LabODC</strong>
           </Link>
-          <span className="topbar-context">{getSectionLabel(location.pathname, searchParams)}</span>
           <button className="topbar-logout" type="button" onClick={() => void logout()}>
             Đăng xuất
           </button>
@@ -416,6 +420,20 @@ const getNavGroups = (role: UserRole): NavGroup[] => {
             icon: 'folder',
             matchPath: '/enterprise/proposals',
           },
+          {
+            to: '/enterprise/reports?section=reports',
+            label: 'Báo cáo tiến độ',
+            icon: 'clipboard',
+            matchPath: '/enterprise/reports',
+            matchParam: { key: 'section', value: 'reports', isDefault: true },
+          },
+          {
+            to: '/enterprise/reports?section=evaluations',
+            label: 'Đánh giá kết quả',
+            icon: 'star',
+            matchPath: '/enterprise/reports',
+            matchParam: { key: 'section', value: 'evaluations' },
+          },
         ],
       },
       {
@@ -437,14 +455,14 @@ const getNavGroups = (role: UserRole): NavGroup[] => {
           },
           {
             to: '/finance?tab=settlement',
-            label: 'Quyết toán & Biên lai',
+            label: 'Quyết toán & Khiếu nại',
             icon: 'receipt',
             matchPath: '/finance',
             matchParam: { key: 'tab', value: 'settlement' },
           },
           {
             to: '/finance?tab=closure',
-            label: 'Đóng dự án & Khiếu nại',
+            label: 'Đóng dự án & Quỹ 10%',
             icon: 'archive',
             matchPath: '/finance',
             matchParam: { key: 'tab', value: 'closure' },
@@ -577,6 +595,17 @@ const getNavGroups = (role: UserRole): NavGroup[] => {
           matchPath: '/talent/reports',
           matchParam: { key: 'section', value: 'evaluations' },
         },
+        ...(role === UserRole.TALENT_LEADER
+          ? [
+              {
+                to: '/talent/reports?section=contributions',
+                label: 'Phân bổ Quỹ 70%',
+                icon: 'award' as IconName,
+                matchPath: '/talent/reports',
+                matchParam: { key: 'section', value: 'contributions' },
+              },
+            ]
+          : []),
       ],
     },
   ];

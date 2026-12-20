@@ -14,7 +14,9 @@ import {
   FinancialDisputeTicketOrmEntity,
   ProjectClosureDossierOrmEntity,
 } from '../database/entities/payments.entities';
+import { MentorAssignmentRepository } from '../applications/mentor-assignment.repository';
 import { ProjectProposalRepository } from '../projects/project-proposal.repository';
+import { TeamRepository } from '../teams/team.repository';
 import { FinanceEscrowService } from './finance-escrow.service';
 import { MilestoneEscrowStatus } from './finance-escrow.types';
 import {
@@ -51,6 +53,10 @@ export class FinancialClosureService {
     @Optional()
     @InjectRepository(ProjectClosureDossierOrmEntity)
     private readonly dossierRepo?: Repository<ProjectClosureDossierOrmEntity>,
+    @Optional()
+    private readonly teamRepository?: TeamRepository,
+    @Optional()
+    private readonly mentorAssignmentRepository?: MentorAssignmentRepository,
   ) {}
 
   async raiseFinancialDispute(
@@ -84,6 +90,35 @@ export class FinancialClosureService {
       throw new ForbiddenException(
         'Doanh nghiệp không được gửi khiếu nại cho dự án của doanh nghiệp khác.',
       );
+    }
+
+    if (
+      (user.role === UserRole.TALENT || user.role === UserRole.TALENT_LEADER) &&
+      this.teamRepository
+    ) {
+      const team = await this.teamRepository.findByProject(project.id);
+      if (
+        (this.disputeRepo && !team) ||
+        (team && !team.members.some((m) => m.userId === user.sub))
+      ) {
+        throw new ForbiddenException(
+          'Bạn không thuộc nhóm dự án này nên không thể mở phiếu khiếu nại tài chính.',
+        );
+      }
+    }
+
+    if (user.role === UserRole.MENTOR && this.mentorAssignmentRepository) {
+      const assignment = await this.mentorAssignmentRepository.findByProject(
+        project.id,
+      );
+      if (
+        (this.disputeRepo && !assignment) ||
+        (assignment && assignment.mentorUserId !== user.sub)
+      ) {
+        throw new ForbiddenException(
+          'Mentor không được phân công dự án này nên không thể mở phiếu khiếu nại tài chính.',
+        );
+      }
     }
 
     if (!dto.reason || dto.reason.trim().length < 15) {

@@ -1,6 +1,6 @@
 import { SystemAdminDashboardPage } from './features/system-admin/SystemAdminDashboardPage';
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Link, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, getHomePathForRole, useAuth } from './core/auth/AuthContext';
 import { ProtectedRoute } from './core/auth/ProtectedRoute';
 import { LoginPage } from './core/auth/LoginPage';
@@ -41,6 +41,7 @@ export const App: React.FC = () => {
           <Route element={<ProtectedRoute allowedRoles={[UserRole.ENTERPRISE]} />}>
             <Route path="/enterprise" element={<EnterpriseProfilePage />} />
             <Route path="/enterprise/proposals" element={<EnterpriseProposalPage />} />
+            <Route path="/enterprise/reports" element={<ProgressReportsPage />} />
           </Route>
           <Route
             element={
@@ -54,7 +55,7 @@ export const App: React.FC = () => {
             }
           >
             <Route path="/finance" element={<PayosSandboxSpikePage />} />
-            <Route path="/finance/payos-spike" element={<Navigate replace to="/finance" />} />
+            <Route path="/finance/payos-spike" element={<FinanceReturnRedirect />} />
           </Route>
           <Route
             element={
@@ -86,6 +87,11 @@ export const App: React.FC = () => {
 };
 
 export default App;
+
+const FinanceReturnRedirect: React.FC = () => {
+  const location = useLocation();
+  return <Navigate replace to={`/finance${location.search}`} />;
+};
 
 const ForbiddenPage: React.FC = () => {
   const { user, logout } = useAuth();

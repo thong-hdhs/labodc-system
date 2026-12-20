@@ -680,7 +680,7 @@ export const LabReviewQueuePage: React.FC = () => {
             </div>
 
             <div className="form-field form-field-full">
-              <label htmlFor="lab-reason-note">Ghi chú phản hồi (tối thiểu 10 ký tự khi từ chối / yêu cầu bổ sung)</label>
+              <label htmlFor="lab-reason-note">Ghi chú phản hồi (tối thiểu 15 ký tự khi từ chối / yêu cầu bổ sung)</label>
               <input
                 id="lab-reason-note"
                 type="text"

@@ -203,7 +203,7 @@ export function setupSwagger(app: INestApplication): OpenAPIObject {
         'Hệ thống API thực tế kết nối **PostgreSQL + TypeORM** (tự động đồng bộ schema, không dùng mock data).',
         '',
         '### Hướng dẫn test nhanh trên Swagger:',
-        '1. Gọi `POST /api/v1/auth/login` (mật khẩu mặc định tài khoản khởi tạo: `ChangeMe_LabOdc@2026!`) hoặc `POST /api/v1/auth/register` để tạo tài khoản mới.',
+        '1. Gọi `POST /api/v1/auth/login` bằng tài khoản được cấp (xem biến môi trường quản trị) hoặc `POST /api/v1/auth/register` để tạo tài khoản mới.',
         '2. Copy `accessToken` trong response, bấm nút **Authorize** ở góc phải trên cùng và dán token vào.',
         '3. Thực hiện bất kỳ API nào theo phân quyền vai trò (`SYSTEM_ADMIN`, `LAB_ADMIN`, `ENTERPRISE`, `MENTOR`, `TALENT_LEADER`, `TALENT`).',
       ].join('\n'),

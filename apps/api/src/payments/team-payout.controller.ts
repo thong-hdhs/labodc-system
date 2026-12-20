@@ -22,6 +22,21 @@ import {
 export class TeamPayoutController {
   constructor(private readonly teamPayoutService: TeamPayoutService) {}
 
+  @Get('projects/:projectId/team-payout-context')
+  @Roles(
+    UserRole.ENTERPRISE,
+    UserRole.LAB_ADMIN,
+    UserRole.SYSTEM_ADMIN,
+    UserRole.MENTOR,
+    UserRole.TALENT_LEADER,
+  )
+  getProjectTeamPayoutContext(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.teamPayoutService.getProjectTeamPayoutContext(user, projectId);
+  }
+
   @Post('milestones/:id/distribute-team-pool')
   @Roles(
     UserRole.MENTOR,

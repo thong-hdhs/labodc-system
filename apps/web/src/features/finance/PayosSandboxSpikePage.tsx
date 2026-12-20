@@ -47,6 +47,10 @@ interface MilestoneItem {
   revisionCount?: number;
   lastRevisionNote?: string | null;
   refundReason?: string | null;
+  isLatePayment?: boolean;
+  labAdvanceStatus?: 'NONE' | 'ADVANCED' | 'RECOVERED';
+  labAdvanceAmount?: number;
+  labAdvanceNote?: string | null;
 }
 
 interface LedgerEntryItem {
@@ -137,30 +141,45 @@ export const PayosSandboxSpikePage: React.FC = () => {
   const { user, accessToken } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const activeTab: 'ORDERS' | 'MILESTONES' | 'DISPUTES' | 'CLOSURE' =
+  const activeTab: 'ORDERS' | 'MILESTONES' | 'PAYOUT' | 'DISPUTES' | 'CLOSURE' =
     tabParam === 'escrow'
       ? 'MILESTONES'
-      : tabParam === 'settlement' || tabParam === 'payout' || tabParam === 'disputes'
-        ? 'DISPUTES'
-        : tabParam === 'closure'
-          ? 'CLOSURE'
-          : 'ORDERS';
-  const setActiveTab = (next: 'ORDERS' | 'MILESTONES' | 'DISPUTES' | 'CLOSURE') => {
+      : tabParam === 'payout'
+        ? 'PAYOUT'
+        : tabParam === 'settlement' || tabParam === 'disputes'
+          ? 'DISPUTES'
+          : tabParam === 'closure'
+            ? 'CLOSURE'
+            : 'ORDERS';
+  const setActiveTab = (
+    next: 'ORDERS' | 'MILESTONES' | 'PAYOUT' | 'DISPUTES' | 'CLOSURE',
+  ) => {
     setSearchParams({
       tab:
         next === 'MILESTONES'
           ? 'escrow'
-          : next === 'DISPUTES'
-            ? 'settlement'
-            : next === 'CLOSURE'
-              ? 'closure'
-              : 'payos',
+          : next === 'PAYOUT'
+            ? 'payout'
+            : next === 'DISPUTES'
+              ? 'settlement'
+              : next === 'CLOSURE'
+                ? 'closure'
+                : 'payos',
     });
   };
+  const isAdmin =
+    user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN;
+  const canSubmitMilestoneDeliverable =
+    user?.role === UserRole.TALENT ||
+    user?.role === UserRole.TALENT_LEADER ||
+    user?.role === UserRole.MENTOR ||
+    user?.role === UserRole.LAB_ADMIN;
+  const [busyAction, setBusyAction] = useState(false);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [orders, setOrders] = useState<PayosOrderItem[]>([]);
   const [projectId, setProjectId] = useState('');
   const [milestoneName, setMilestoneName] = useState('Đợt 1 - Khởi động dự án');
+  const [linkedMilestoneId, setLinkedMilestoneId] = useState('');
   const [amount, setAmount] = useState(20000000);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -205,11 +224,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
       setProjects(list);
       if (list.length > 0 && !projectId) {
         setProjectId(list[0].id);
-      } else if (list.length === 0 && !projectId) {
-        setProjectId('proj-1');
       }
-    } else if (!projectId) {
-      setProjectId('proj-1');
     }
   };
 
@@ -252,7 +267,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
   };
 
   const loadGlobalReconciliation = async () => {
-    if (!accessToken) return;
+    if (!accessToken || !isAdmin) return;
     const res = await fetch(`${API_BASE}/payments/reconciliation/summary`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
@@ -264,15 +279,53 @@ export const PayosSandboxSpikePage: React.FC = () => {
   useEffect(() => {
     void loadProjects();
     void loadOrders();
-    void loadGlobalReconciliation();
-  }, [accessToken]);
+    if (isAdmin) {
+      void loadGlobalReconciliation();
+    }
+  }, [accessToken, isAdmin]);
+
+  // Xử lý khi PayOS chuyển hướng khách hàng quay về với ?status=return|cancel&orderCode=...
+  useEffect(() => {
+    const returnStatus = searchParams.get('status');
+    const returnedOrderCode = searchParams.get('orderCode');
+    if (!returnStatus) return;
+    if (returnStatus === 'cancel') {
+      setErrorMsg(
+        `Giao dịch PayOS${returnedOrderCode ? ` #${returnedOrderCode}` : ''} đã bị hủy bởi người dùng.`,
+      );
+      return;
+    }
+    if (returnStatus === 'return' && returnedOrderCode) {
+      const codeNum = Number(returnedOrderCode);
+      if (Number.isSafeInteger(codeNum) && codeNum > 0) {
+        void fetch(`${API_BASE}/payments/orders/${codeNum}/return-check`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((info: { status?: string; message?: string } | null) => {
+            if (info?.message) {
+              setStatusMsg(
+                `Kết quả quay về từ PayOS (Đơn #${codeNum} — ${info.status}): ${info.message}`,
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }, [searchParams]);
 
   useEffect(() => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setLinkedMilestoneId('');
     if (accessToken && projectId) {
       void loadProjectLedger(projectId);
       void loadDisputes(projectId);
     }
   }, [accessToken, projectId]);
+
+  useEffect(() => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+  }, [activeTab]);
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -288,6 +341,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
         },
         body: JSON.stringify({
           projectId,
+          milestoneId: linkedMilestoneId || null,
           milestoneName,
           amount: Number(amount),
         }),
@@ -314,47 +368,61 @@ export const PayosSandboxSpikePage: React.FC = () => {
   const handleSimulateWebhook = async (orderCode: number) => {
     setStatusMsg(null);
     setErrorMsg(null);
-
-    const res = await fetch(
-      `${API_BASE}/payments/orders/${orderCode}/simulate-signed-webhook`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+    setBusyAction(true);
+    try {
+      const res = await fetch(
+        `${API_BASE}/payments/orders/${orderCode}/simulate-signed-webhook`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ reference: `FT${Date.now().toString().slice(-9)}` }),
         },
-        body: JSON.stringify({ reference: 'FT26309888999' }),
-      },
-    );
+      );
 
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(friendlyApiError(body.message || 'Gửi Webhook thất bại.'));
-      return;
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(friendlyApiError(body.message || 'Gửi Webhook thất bại.'));
+        return;
+      }
+
+      setStatusMsg(
+        body.idempotentReplay
+          ? `Đơn #${orderCode} đã thanh toán trước đó (chống ghi nhận trùng thành công).`
+          : `Xác nhận thanh toán thành công: Đơn #${orderCode} chuyển sang ${body.orderStatus}.`,
+      );
+      await loadOrders();
+      if (projectId) await loadProjectLedger(projectId);
+    } catch (err) {
+      setErrorMsg(friendlyApiError(err instanceof Error ? err.message : 'Lỗi kết nối.'));
+    } finally {
+      setBusyAction(false);
     }
-
-    setStatusMsg(
-      body.idempotentReplay
-        ? `Đơn #${orderCode} đã thanh toán trước đó (chống ghi nhận trùng thành công).`
-        : `Xác nhận thanh toán thành công: Đơn #${orderCode} chuyển sang ${body.orderStatus}.`,
-    );
-    await loadOrders();
   };
 
   const handleReturnCheck = async (orderCode: number) => {
     setStatusMsg(null);
     setErrorMsg(null);
-    const res = await fetch(`${API_BASE}/payments/orders/${orderCode}/return-check`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    const body = await res.json();
-    if (!res.ok) {
-      setErrorMsg(friendlyApiError(body.message || 'Kiểm tra trạng thái đơn thất bại.'));
-      return;
+    setBusyAction(true);
+    try {
+      const res = await fetch(`${API_BASE}/payments/orders/${orderCode}/return-check`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(friendlyApiError(body.message || 'Kiểm tra trạng thái đơn thất bại.'));
+        return;
+      }
+      setStatusMsg(
+        `Kiểm tra đơn #${orderCode}: Trạng thái hiện tại là ${body.status} (${body.message || 'Hợp lệ'}).`,
+      );
+    } catch (err) {
+      setErrorMsg(friendlyApiError(err instanceof Error ? err.message : 'Lỗi kết nối.'));
+    } finally {
+      setBusyAction(false);
     }
-    setStatusMsg(
-      `Kiểm tra đơn #${orderCode}: Trạng thái hiện tại là ${body.status} (${body.message || 'Hợp lệ'}).`,
-    );
   };
 
   const handleCreateMilestone = async (e: React.FormEvent) => {
@@ -474,8 +542,6 @@ export const PayosSandboxSpikePage: React.FC = () => {
     await loadGlobalReconciliation();
   };
 
-  const isAdmin =
-    user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN;
   const milestones = ledgerData?.milestones ?? [];
 
   return (
@@ -580,6 +646,34 @@ export const PayosSandboxSpikePage: React.FC = () => {
                 <h2>Tạo lệnh thanh toán PayOS</h2>
               </div>
               <div className="form-grid">
+                {milestones.length > 0 && (
+                  <div className="form-field form-field-full">
+                    <label htmlFor="ord-link-ms">Gắn với cột mốc ký quỹ (tùy chọn)</label>
+                    <select
+                      id="ord-link-ms"
+                      value={linkedMilestoneId}
+                      onChange={(e) => {
+                        const msId = e.target.value;
+                        setLinkedMilestoneId(msId);
+                        const found = milestones.find((m) => m.id === msId);
+                        if (found) {
+                          setMilestoneName(found.title);
+                          setAmount(found.amount);
+                        }
+                      }}
+                    >
+                      <option value="">-- Nhập thủ công / Không gắn cột mốc --</option>
+                      {milestones.map((m) => {
+                        const isPayable = m.status === 'PLANNED';
+                        return (
+                          <option key={m.id} value={m.id} disabled={!isPayable}>
+                            {m.title} — {m.amount.toLocaleString('vi-VN')} VNĐ ({isPayable ? 'Chờ nạp ký quỹ' : `Đã xử lý: ${m.status}`})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
                 <div className="form-field form-field-full">
                   <label htmlFor="ord-ms-name">Tên đợt thanh toán / Cột mốc *</label>
                   <input
@@ -644,13 +738,18 @@ export const PayosSandboxSpikePage: React.FC = () => {
             </form>
           </div>
 
+          {(() => {
+            const projectOrders = projectId
+              ? orders.filter((ord) => ord.projectId === projectId)
+              : orders;
+            return (
           <section className="section-card">
             <div className="section-card-header">
-              <h2>Danh sách đơn thanh toán PayOS ({orders.length})</h2>
+              <h2>Danh sách đơn thanh toán PayOS ({projectOrders.length})</h2>
             </div>
 
-            {orders.length === 0 ? (
-              <div className="compact-empty">Chưa có đơn thanh toán PayOS nào.</div>
+            {projectOrders.length === 0 ? (
+              <div className="compact-empty">Dự án này chưa có đơn thanh toán PayOS nào.</div>
             ) : (
               <div className="table-wrap">
                 <table>
@@ -665,7 +764,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {orders.map((ord) => (
+                    {projectOrders.map((ord) => (
                       <tr key={ord.id}>
                         <td className="mono-code">#{ord.orderCode}</td>
                         <td>
@@ -687,19 +786,31 @@ export const PayosSandboxSpikePage: React.FC = () => {
                           </span>
                         </td>
                         <td>
-                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 8 }}>
-                            {ord.status !== 'PAID' && (
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                            {ord.status !== 'PAID' && ord.checkoutUrl && (
+                              <a
+                                href={ord.checkoutUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="button button-primary button-sm"
+                              >
+                                Mở cổng thanh toán PayOS
+                              </a>
+                            )}
+                            {ord.status !== 'PAID' && ord.paymentMode === 'SANDBOX' && (
                               <button
                                 type="button"
                                 className="button button-success button-sm"
+                                disabled={busyAction}
                                 onClick={() => void handleSimulateWebhook(ord.orderCode)}
                               >
-                                Xác nhận thanh toán
+                                Giả lập Webhook PAID (Sandbox)
                               </button>
                             )}
                             <button
                               type="button"
                               className="button button-outline button-sm"
+                              disabled={busyAction}
                               onClick={() => void handleReturnCheck(ord.orderCode)}
                             >
                               Kiểm tra đơn
@@ -713,6 +824,8 @@ export const PayosSandboxSpikePage: React.FC = () => {
               </div>
             )}
           </section>
+            );
+          })()}
         </>
       )}
 
@@ -754,6 +867,49 @@ export const PayosSandboxSpikePage: React.FC = () => {
                 />
               </div>
             </div>
+
+            {(user?.role === UserRole.LAB_ADMIN || user?.role === UserRole.SYSTEM_ADMIN) && (() => {
+              const advancedMilestones = milestones.filter((m) => m.labAdvanceStatus === 'ADVANCED');
+              const recoveredMilestones = milestones.filter((m) => m.labAdvanceStatus === 'RECOVERED');
+              const plannedMilestones = milestones.filter((m) => m.status === 'PLANNED');
+              const totalAdvancedVnd = advancedMilestones.reduce(
+                (sum, m) => sum + (m.labAdvanceAmount ?? m.amount),
+                0,
+              );
+              return (
+                <div
+                  style={{
+                    marginBottom: 18,
+                    padding: '14px 16px',
+                    borderRadius: 12,
+                    background: '#fffaf0',
+                    border: '1px solid #f0dfb4',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                      <strong style={{ fontSize: 15, color: '#7a4f01' }}>
+                        Quản trị Quỹ Lai (Hybrid Fund — Lab Tạm ứng &amp; Thu hồi)
+                      </strong>
+                      <p className="field-helper" style={{ margin: '2px 0 0' }}>
+                        Hỗ trợ ứng trước phụ cấp cho nhóm sinh viên khi Doanh nghiệp chậm thanh toán ký quỹ và thu hồi khi Doanh nghiệp tất toán.
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 13 }}>
+                      <span className="status-badge badge-warn">
+                        Đang tạm ứng: {advancedMilestones.length} mốc ({totalAdvancedVnd.toLocaleString('vi-VN')} đ)
+                      </span>
+                      <span className="status-badge badge-success">
+                        Đã thu hồi: {recoveredMilestones.length} mốc
+                      </span>
+                      <span className="status-badge badge-info">
+                        Chờ ký quỹ: {plannedMilestones.length} mốc
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {milestones.length === 0 ? (
               <div className="compact-empty">
@@ -800,71 +956,147 @@ export const PayosSandboxSpikePage: React.FC = () => {
                           <strong>Lý do hoàn trả:</strong> {ms.refundReason}
                         </div>
                       )}
+                      {ms.labAdvanceStatus === 'ADVANCED' && (
+                        <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                          <strong>Tạm ứng Quỹ Lab (Hybrid Fund):</strong> Doanh nghiệp chậm thanh toán — Lab đã tạm ứng{' '}
+                          {(ms.labAdvanceAmount ?? ms.amount).toLocaleString('vi-VN')} VNĐ để đảm bảo phụ cấp đúng hạn.
+                          {ms.labAdvanceNote ? ` (${ms.labAdvanceNote})` : ''}
+                        </div>
+                      )}
+                      {ms.labAdvanceStatus === 'RECOVERED' && (
+                        <div className="alert alert-success" style={{ marginBottom: 0 }}>
+                          <strong>Đã thu hồi tạm ứng Quỹ Lab:</strong> Doanh nghiệp đã hoàn tất thanh toán bù cho cột mốc trễ hạn.
+                        </div>
+                      )}
 
                       <div className="action-bar" style={{ marginTop: 4 }}>
                         {ms.status === 'PLANNED' && (
                           <>
-                            <button
-                              type="button"
-                              className="button-primary button-sm"
-                              onClick={() =>
-                                void handleMilestoneAction(
-                                  ms.id,
-                                  'confirm-escrow',
-                                  { note: 'Xác nhận nạp tiền ký quỹ cột mốc vào Sổ cái.' },
-                                  `Đã xác nhận ký quỹ cột mốc "${ms.title}".`,
-                                )
-                              }
-                            >
-                              Xác nhận nạp ký quỹ
-                            </button>
-                            <button
-                              type="button"
-                              className="button-secondary button-sm"
-                              onClick={() =>
-                                void handleMilestoneAction(
-                                  ms.id,
-                                  'sync-payos-webhook',
-                                  { reference: 'FT-WEBHOOK-SYNC' },
-                                  `Đã đối soát Webhook PayOS cho cột mốc "${ms.title}".`,
-                                )
-                              }
-                            >
-                              Đối soát Webhook PayOS
-                            </button>
+                            {isAdmin && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="button-primary button-sm"
+                                  disabled={busyAction}
+                                  onClick={() =>
+                                    void handleMilestoneAction(
+                                      ms.id,
+                                      'confirm-escrow',
+                                      { note: 'Xác nhận nạp tiền ký quỹ cột mốc vào Sổ cái.' },
+                                      `Đã xác nhận ký quỹ cột mốc "${ms.title}".`,
+                                    )
+                                  }
+                                >
+                                  Xác nhận nạp ký quỹ
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button-secondary button-sm"
+                                  disabled={busyAction}
+                                  onClick={() =>
+                                    void handleMilestoneAction(
+                                      ms.id,
+                                      'sync-payos-webhook',
+                                      { reference: 'FT-WEBHOOK-SYNC' },
+                                      `Đã đối soát Webhook PayOS cho cột mốc "${ms.title}".`,
+                                    )
+                                  }
+                                >
+                                  Đối soát Webhook PayOS
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button-warning button-sm"
+                                  disabled={busyAction}
+                                  onClick={() =>
+                                    void handleMilestoneAction(
+                                      ms.id,
+                                      'lab-advance',
+                                      {
+                                        reasonNote:
+                                          revisionOrRefundNote.trim().length >= 10
+                                            ? revisionOrRefundNote.trim()
+                                            : 'Doanh nghiệp chậm thanh toán, Lab tạm ứng hỗ trợ phụ cấp đúng hạn.',
+                                      },
+                                      `Đã cấp tạm ứng Quỹ Lab (Hybrid Fund) cho cột mốc "${ms.title}".`,
+                                    )
+                                  }
+                                >
+                                  Tạm ứng Quỹ Lab (Hybrid)
+                                </button>
+                              </>
+                            )}
+                            {!isAdmin && (
+                              <button
+                                type="button"
+                                className="button-primary button-sm"
+                                onClick={() => {
+                                  setLinkedMilestoneId(ms.id);
+                                  setMilestoneName(ms.title);
+                                  setAmount(ms.amount);
+                                  setActiveTab('ORDERS');
+                                }}
+                              >
+                                Thanh toán PayOS cho cột mốc này
+                              </button>
+                            )}
                           </>
+                        )}
+
+                        {isAdmin && ms.labAdvanceStatus === 'ADVANCED' && (
+                          <button
+                            type="button"
+                            className="button-success button-sm"
+                            disabled={busyAction}
+                            onClick={() =>
+                              void handleMilestoneAction(
+                                ms.id,
+                                'recover-lab-advance',
+                                { note: 'Doanh nghiệp thanh toán bù, thu hồi khoản tạm ứng về Quỹ Lab.' },
+                                `Đã thu hồi tạm ứng Quỹ Lab cho cột mốc "${ms.title}".`,
+                              )
+                            }
+                          >
+                            Thu hồi tạm ứng Quỹ Lab
+                          </button>
                         )}
 
                         {ms.status === 'ESCROW_PAID' && (
                           <>
-                            <button
-                              type="button"
-                              className="button-primary button-sm"
-                              onClick={() =>
-                                void handleMilestoneAction(
-                                  ms.id,
-                                  'submit-deliverable',
-                                  { deliverableUrl, deliverableNote },
-                                  `Đã nộp sản phẩm bàn giao cho cột mốc "${ms.title}".`,
-                                )
-                              }
-                            >
-                              Nộp bàn giao cột mốc
-                            </button>
-                            <button
-                              type="button"
-                              className="button-danger button-sm"
-                              onClick={() =>
-                                void handleMilestoneAction(
-                                  ms.id,
-                                  'refund-escrow',
-                                  { refundReason: revisionOrRefundNote },
-                                  `Đã hoàn trả 100% ký quỹ cột mốc "${ms.title}".`,
-                                )
-                              }
-                            >
-                              Hoàn trả ký quỹ 100%
-                            </button>
+                            {canSubmitMilestoneDeliverable && (
+                              <button
+                                type="button"
+                                className="button-primary button-sm"
+                                disabled={busyAction}
+                                onClick={() =>
+                                  void handleMilestoneAction(
+                                    ms.id,
+                                    'submit-deliverable',
+                                    { deliverableUrl, deliverableNote },
+                                    `Đã nộp sản phẩm bàn giao cho cột mốc "${ms.title}".`,
+                                  )
+                                }
+                              >
+                                Nộp bàn giao cột mốc
+                              </button>
+                            )}
+                            {ms.labAdvanceStatus !== 'ADVANCED' && (
+                              <button
+                                type="button"
+                                className="button-danger button-sm"
+                                disabled={busyAction}
+                                onClick={() =>
+                                  void handleMilestoneAction(
+                                    ms.id,
+                                    'refund-escrow',
+                                    { refundReason: revisionOrRefundNote },
+                                    `Đã hoàn trả 100% ký quỹ cột mốc "${ms.title}".`,
+                                  )
+                                }
+                              >
+                                Hoàn trả ký quỹ 100%
+                              </button>
+                            )}
                           </>
                         )}
 
@@ -975,6 +1207,7 @@ export const PayosSandboxSpikePage: React.FC = () => {
           </section>
 
           <TeamPayoutDistributionPanel
+            projectId={projectId}
             milestones={milestones.map((m) => ({
               id: m.id,
               title: m.title,
@@ -986,6 +1219,25 @@ export const PayosSandboxSpikePage: React.FC = () => {
               await loadGlobalReconciliation();
             }}
           />
+        </>
+      )}
+
+      {activeTab === 'PAYOUT' && (
+        <>
+          <TeamPayoutDistributionPanel
+            projectId={projectId}
+            milestones={milestones.map((m) => ({
+              id: m.id,
+              title: m.title,
+              amount: m.amount,
+              status: m.status,
+            }))}
+            onRefreshLedger={async () => {
+              await loadProjectLedger(projectId);
+              await loadGlobalReconciliation();
+            }}
+          />
+          <ProjectSettlementPanel defaultProjectId={projectId} />
         </>
       )}
 

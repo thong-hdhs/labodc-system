@@ -10,6 +10,7 @@ import { TeamsService } from '../teams/teams.service';
 import { TaskRepository } from './task.repository';
 import {
   AssignTaskDto,
+  BulkImportTasksFromTemplateDto,
   CreateMilestoneDto,
   CreateTaskDto,
   ReviewTaskDto,
@@ -17,6 +18,8 @@ import {
   SubmitTaskDto,
   TaskEntity,
   TaskStatus,
+  TemplateApprovalStatus,
+  UpsertTemplateDto,
 } from './task.types';
 
 @Injectable()
@@ -28,7 +31,95 @@ export class TasksService {
 
   async listTemplates(user: JwtPayload, projectId: string) {
     await this.teamsService.assertMentorProject(user, projectId);
-    return this.taskRepository.listTemplates();
+    return this.taskRepository.listTemplates(false);
+  }
+
+  async listAllTemplates(includeArchived = false) {
+    return this.taskRepository.listTemplates(includeArchived);
+  }
+
+  async upsertTemplate(user: JwtPayload, dto: UpsertTemplateDto) {
+    if (user.role !== UserRole.SYSTEM_ADMIN) {
+      throw new ForbiddenException('Chỉ SYSTEM_ADMIN mới có quyền quản trị biểu mẫu chuẩn LabOdc.');
+    }
+    if (!dto || !dto.id?.trim() || !dto.name?.trim() || !dto.version?.trim()) {
+      throw new ConflictException({
+        code: 'INVALID_TEMPLATE_INPUT',
+        message: 'Mã biểu mẫu (id), tên biểu mẫu (name) và phiên bản (version) là bắt buộc.',
+      });
+    }
+    return this.taskRepository.upsertTemplate(dto);
+  }
+
+  async updateTemplateStatus(
+    user: JwtPayload,
+    id: string,
+    status: TemplateApprovalStatus,
+  ) {
+    if (user.role !== UserRole.SYSTEM_ADMIN) {
+      throw new ForbiddenException('Chỉ SYSTEM_ADMIN mới có quyền thay đổi trạng thái biểu mẫu.');
+    }
+    return this.taskRepository.updateTemplateStatus(id, status);
+  }
+
+  async buildTemplateCsvDownload(id: string): Promise<{
+    fileName: string;
+    content: string;
+  }> {
+    const tpl = await this.taskRepository.findTemplate(id);
+    if (!tpl) {
+      throw new NotFoundException(`Không tìm thấy biểu mẫu ${id}.`);
+    }
+    const headers =
+      tpl.requiredFields.length > 0
+        ? tpl.requiredFields
+        : ['title', 'description', 'dueAt', 'deliverable'];
+
+    const sampleRow = headers.map((field) => {
+      switch (field) {
+        case 'title':
+          return 'Xây dựng API xác thực JWT & phân quyền';
+        case 'description':
+          return 'Hoàn thiện module đăng nhập, refresh token và unit test đạt >= 80%';
+        case 'dueAt':
+          return '2026-12-30T17:00:00Z';
+        case 'deliverable':
+          return 'Link Pull Request + Báo cáo kiểm thử';
+        case 'acceptanceCriteria':
+          return 'Chạy pass 100% test tự động và demo trực tiếp cho Doanh nghiệp';
+        case 'periodStart':
+          return '2026-12-01';
+        case 'periodEnd':
+          return '2026-12-31';
+        case 'summary':
+          return 'Hoàn thành giai đoạn 1 đúng tiến độ';
+        case 'progress':
+          return 'Đã hoàn tất 85% backlog sprint';
+        case 'blockers':
+          return 'Không có vướng mắc nghiêm trọng';
+        case 'nextSteps':
+          return 'Tối ưu hiệu năng và bàn giao cột mốc';
+        default:
+          return `Mẫu ${field}`;
+      }
+    });
+
+    const escapeCsv = (val: string) => {
+      const raw = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
+
+    const csv =
+      '\uFEFF' +
+      `${headers.map(escapeCsv).join(',')}\r\n` +
+      `${sampleRow.map(escapeCsv).join(',')}\r\n`;
+
+    const fileName = tpl.documentName.endsWith('.csv')
+      ? tpl.documentName
+      : `${tpl.id.toLowerCase()}-template.csv`;
+
+    return { fileName, content: csv };
   }
 
   async listMentorTasks(user: JwtPayload, projectId: string) {
@@ -56,12 +147,153 @@ export class TasksService {
     this.validateText(input.title, 'Tiêu đề công việc');
     this.validateDescription(input.description);
     this.validateOptionalDate(input.dueAt);
-    this.taskRepository.validateTemplate(
+    await this.taskRepository.validateTemplate(
       input.templateId,
       input.templateVersion,
       'TASK',
     );
     return this.taskRepository.create(projectId, team.id, user.sub, input);
+  }
+
+  async bulkImportTasksFromTemplate(
+    user: JwtPayload,
+    projectId: string,
+    input: BulkImportTasksFromTemplateDto,
+  ): Promise<{ createdCount: number; tasks: TaskEntity[] }> {
+    const team = await this.teamsService.getMentorTeamForProject(
+      user,
+      projectId,
+    );
+    this.assertActiveTeam(team);
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      !Array.isArray(input.items) ||
+      input.items.length === 0
+    ) {
+      throw new ConflictException({
+        code: 'EMPTY_IMPORT_ITEMS',
+        message: 'Danh sách công việc nhập từ biểu mẫu không được để trống.',
+      });
+    }
+    if (input.items.length > 50) {
+      throw new ConflictException({
+        code: 'IMPORT_LIMIT_EXCEEDED',
+        message: 'Mỗi lần nhập tối đa 50 công việc từ biểu mẫu.',
+      });
+    }
+    await this.taskRepository.validateTemplate(
+      input.templateId,
+      input.templateVersion,
+      'TASK',
+    );
+
+    const createdTasks: TaskEntity[] = [];
+    for (const item of input.items) {
+      this.validateText(item.title, 'Tiêu đề công việc');
+      const fullDescription = [
+        item.description?.trim() || '',
+        item.deliverable?.trim()
+          ? `Đầu ra kỳ vọng: ${item.deliverable.trim()}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      this.validateDescription(fullDescription);
+      this.validateOptionalDate(item.dueAt ?? undefined);
+
+      let task = await this.taskRepository.create(projectId, team.id, user.sub, {
+        title: item.title.trim(),
+        description: fullDescription,
+        dueAt: item.dueAt || null,
+        templateId: input.templateId,
+        templateVersion: input.templateVersion,
+      });
+
+      if (item.assignmentType === 'TEAM') {
+        task = await this.taskRepository.assignTask(
+          task.id,
+          { assignmentType: 'TEAM' },
+          user.sub,
+        );
+      } else if (
+        item.assignmentType === 'INDIVIDUAL' &&
+        item.assignedUserId &&
+        team.members.some((m) => m.userId === item.assignedUserId)
+      ) {
+        task = await this.taskRepository.assignTask(
+          task.id,
+          {
+            assignmentType: 'INDIVIDUAL',
+            userId: item.assignedUserId,
+          },
+          user.sub,
+        );
+      }
+      createdTasks.push(task);
+    }
+
+    return {
+      createdCount: createdTasks.length,
+      tasks: createdTasks,
+    };
+  }
+
+  async exportProjectTasksCsv(
+    user: JwtPayload,
+    projectId: string,
+  ): Promise<{ fileName: string; content: string }> {
+    const team = await this.teamsService.getMentorTeamForProject(
+      user,
+      projectId,
+    );
+    const tasks = await this.taskRepository.findByTeam(team.id);
+    const escapeCsv = (val: string) => {
+      const raw = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      'STT',
+      'Tiêu đề công việc',
+      'Mô tả & Tiêu chí',
+      'Trạng thái',
+      'Hình thức giao',
+      'Hạn chót',
+      'Số bản nộp',
+      'Nội dung bản nộp mới nhất',
+      'Biểu mẫu áp dụng',
+    ];
+
+    const rows = tasks.map((task, idx) => {
+      const latest = task.submissions[task.submissions.length - 1];
+      return [
+        String(idx + 1),
+        task.title,
+        task.description,
+        task.status,
+        task.assignmentType === 'TEAM'
+          ? 'Cả Team'
+          : task.assignedUserId
+            ? `Cá nhân (${task.assignedUserId.slice(0, 8)})`
+            : 'Chưa giao',
+        task.dueAt ? new Date(task.dueAt).toLocaleString('vi-VN') : '',
+        String(task.submissions.length),
+        latest ? `v${latest.version}: ${latest.content}` : '',
+        `${task.templateId} v${task.templateVersion}`,
+      ];
+    });
+
+    const csv =
+      '\uFEFF' +
+      [headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\r\n') +
+      '\r\n';
+
+    return {
+      fileName: `labodc-tasks-tracking-${projectId.slice(0, 8)}.csv`,
+      content: csv,
+    };
   }
 
   async addMilestone(
@@ -82,7 +314,7 @@ export class TasksService {
     this.validateText(input.title, 'Tiêu đề cột mốc');
     this.validateDescription(input.description);
     this.validateOptionalDate(input.dueAt);
-    this.taskRepository.validateTemplate(
+    await this.taskRepository.validateTemplate(
       input.templateId,
       input.templateVersion,
       'MILESTONE',

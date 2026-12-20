@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ApplicationsModule } from '../applications/applications.module';
 import { AuthModule } from '../auth/auth.module';
 import { optionalTypeOrmFeature } from '../database/database.module';
 import {
@@ -13,6 +14,7 @@ import {
   ProjectSettlementReportOrmEntity,
   TeamMemberPayoutAllocationOrmEntity,
 } from '../database/entities/payments.entities';
+import { TeamAllocationProposalOrmEntity } from '../database/entities/reports.entities';
 import { ProjectsModule } from '../projects/projects.module';
 import { TeamsModule } from '../teams/teams.module';
 import { FinanceEscrowController } from './finance-escrow.controller';
@@ -39,7 +41,9 @@ import { TeamPayoutService } from './team-payout.service';
       DisbursementPayoutOrderOrmEntity,
       FinancialDisputeTicketOrmEntity,
       ProjectClosureDossierOrmEntity,
+      TeamAllocationProposalOrmEntity,
     ]),
+    ApplicationsModule,
     AuthModule,
     ProjectsModule,
     TeamsModule,

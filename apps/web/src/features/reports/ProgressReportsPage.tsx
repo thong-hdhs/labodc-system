@@ -72,6 +72,7 @@ interface Evaluation {
   criteria: Array<{ criterion: string; feedback: string }>;
   overallFeedback: string;
   status: 'EVALUATION_DRAFT' | 'EVALUATION_FINAL';
+  subjectFullName?: string | null;
   candidateAcknowledgedAt?: string | null;
   candidateFeedback?: string | null;
   candidateFeedbackAt?: string | null;
@@ -81,6 +82,7 @@ interface Contribution {
   id: string;
   projectId: string;
   userId: string;
+  memberFullName?: string | null;
   periodStart: string;
   periodEnd: string;
   description: string;
@@ -187,7 +189,7 @@ async function apiRequest<T>(
 
 export const ProgressReportsPage: React.FC = () => {
   const { accessToken, user } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const activeSection =
     searchParams.get('section') === 'evaluations'
       ? 'evaluations'
@@ -195,7 +197,9 @@ export const ProgressReportsPage: React.FC = () => {
         ? 'contributions'
         : 'reports';
   const [projects, setProjects] = useState<ProjectTeamView[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [selectedProjectId, setSelectedProjectId] = useState(
+    () => searchParams.get('projectId') ?? '',
+  );
   const [reportPage, setReportPage] = useState(1);
   const [evalPage, setEvalPage] = useState(1);
   const [contribPage, setContribPage] = useState(1);
@@ -239,6 +243,7 @@ export const ProgressReportsPage: React.FC = () => {
   const role = user?.role;
   const isMentor = role === UserRole.MENTOR;
   const isLabAdmin = role === UserRole.LAB_ADMIN;
+  const isEnterprise = role === UserRole.ENTERPRISE;
   const isLeader = role === UserRole.TALENT_LEADER;
 
   const load = useCallback(async () => {
@@ -338,32 +343,58 @@ export const ProgressReportsPage: React.FC = () => {
         setEvaluations(allEvaluations);
         setContributions(allContributions);
         setAllocationProposals([]);
+      } else if (isEnterprise) {
+        const [entReports, entEvaluations, myProposals] = await Promise.all([
+          apiRequest<ProgressReport[]>('/enterprise/reports', accessToken),
+          apiRequest<Evaluation[]>('/enterprise/evaluations', accessToken).catch(() => [] as Evaluation[]),
+          apiRequest<Array<{ id: string; code: string; title: string }>>(
+            '/projects/proposals/me',
+            accessToken,
+          ).catch(() => []),
+        ]);
+        setProjects(
+          myProposals.map((p) => ({
+            project: { id: p.id, code: p.code, title: p.title },
+            team: null,
+          })),
+        );
+        setReports(entReports);
+        setEvaluations(entEvaluations);
+        setContributions([]);
+        setAllocationProposals([]);
       } else {
-        const [myTeam, myReports, myEvaluations, myContributions, proposals] =
+        const myTeam = await apiRequest<MyTeamView>('/talent/me/team', accessToken).catch(
+          () => null,
+        );
+        const [myReports, myEvaluations, myContributions, proposals] =
           await Promise.all([
-            apiRequest<MyTeamView>('/talent/me/team', accessToken),
-            apiRequest<ProgressReport[]>('/talent/me/reports', accessToken),
-            apiRequest<Evaluation[]>('/talent/me/evaluations', accessToken),
-            apiRequest<Contribution[]>('/talent/me/contributions', accessToken),
-            isLeader
+            apiRequest<ProgressReport[]>('/talent/me/reports', accessToken).catch(() => []),
+            apiRequest<Evaluation[]>('/talent/me/evaluations', accessToken).catch(() => []),
+            apiRequest<Contribution[]>('/talent/me/contributions', accessToken).catch(() => []),
+            isLeader && myTeam
               ? apiRequest<AllocationProposal[]>(
                   '/talent/me/team/allocation-proposals',
                   accessToken,
-                )
+                ).catch(() => [])
               : Promise.resolve([]),
           ]);
-        setProjects([
-          {
-            project: myTeam.project,
-            team: { id: myTeam.id, members: myTeam.members },
-          },
-        ]);
+        if (myTeam) {
+          setProjects([
+            {
+              project: myTeam.project,
+              team: { id: myTeam.id, members: myTeam.members },
+            },
+          ]);
+          setAllocationShares(defaultAllocationShares(myTeam.members));
+          setSelectedProjectId(myTeam.project.id);
+        } else {
+          setProjects([]);
+          setSelectedProjectId('');
+        }
         setReports(myReports);
         setEvaluations(myEvaluations);
         setContributions(myContributions);
         setAllocationProposals(proposals);
-        setAllocationShares(defaultAllocationShares(myTeam.members));
-        setSelectedProjectId(myTeam.project.id);
       }
     } catch (loadError) {
       setError(
@@ -522,20 +553,27 @@ export const ProgressReportsPage: React.FC = () => {
   const selectedProject = projects.find(
     (item) => item.project.id === selectedProjectId,
   );
+  const parsePercentToBps = (raw: string | undefined): number | null => {
+    const trimmed = String(raw ?? '').trim().replace(',', '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+    const bps = Math.round(Number(trimmed) * 100);
+    return Number.isInteger(bps) && bps >= 0 && bps <= 10000 ? bps : null;
+  };
+
   const enteredAllocationBps =
     selectedProject?.team?.members.reduce((total, member) => {
-      const basisPoints = Number(allocationShares[member.userId]) * 100;
-      return total + (Number.isInteger(basisPoints) ? basisPoints : 0);
+      const bps = parsePercentToBps(allocationShares[member.userId]);
+      return total + (bps ?? 0);
     }, 0) ?? 0;
 
   const saveAllocationProposal = async (event: FormEvent) => {
     event.preventDefault();
     if (!accessToken || !selectedProject?.team) return;
     const allocations = selectedProject.team.members.map((member) => {
-      const percent = Number(allocationShares[member.userId]);
+      const bps = parsePercentToBps(allocationShares[member.userId]);
       return {
         userId: member.userId,
-        shareBps: Number.isFinite(percent) ? percent * 100 : Number.NaN,
+        shareBps: bps ?? Number.NaN,
       };
     });
     if (
@@ -543,7 +581,7 @@ export const ProgressReportsPage: React.FC = () => {
       allocations.reduce((total, allocation) => total + allocation.shareBps, 0) !==
         10000
     ) {
-      setError('Tổng tỷ lệ phân bổ phải đúng 100,00%.');
+      setError('Tổng tỷ lệ phân bổ phải đúng 100.00%.');
       return;
     }
     const input = {
@@ -700,16 +738,32 @@ export const ProgressReportsPage: React.FC = () => {
     return { label: 'Bản nháp', cls: 'badge-neutral' };
   };
 
-  const approvedReportCount = reports.filter((r) => r.status === 'APPROVED').length;
-  const pendingReportCount = reports.filter((r) => ['SUBMITTED', 'IN_REVIEW'].includes(r.status)).length;
-  const finalEvalCount = evaluations.filter((e) => e.status === 'EVALUATION_FINAL').length;
+  const scopedReports =
+    isMentor && selectedProjectId
+      ? reports.filter((r) => r.projectId === selectedProjectId)
+      : reports;
+  const scopedEvaluations =
+    isMentor && selectedProjectId
+      ? evaluations.filter((e) => e.projectId === selectedProjectId)
+      : evaluations;
+  const scopedContributions =
+    isMentor && selectedProjectId
+      ? contributions.filter((c) => c.projectId === selectedProjectId)
+      : contributions;
 
-  const totalReportPages = Math.max(1, Math.ceil(reports.length / PAGE_SIZE));
-  const pagedReports = reports.slice((reportPage - 1) * PAGE_SIZE, reportPage * PAGE_SIZE);
-  const totalEvalPages = Math.max(1, Math.ceil(evaluations.length / PAGE_SIZE));
-  const pagedEvaluations = evaluations.slice((evalPage - 1) * PAGE_SIZE, evalPage * PAGE_SIZE);
-  const totalContribPages = Math.max(1, Math.ceil(contributions.length / PAGE_SIZE));
-  const pagedContributions = contributions.slice((contribPage - 1) * PAGE_SIZE, contribPage * PAGE_SIZE);
+  const approvedReportCount = scopedReports.filter((r) => r.status === 'APPROVED').length;
+  const pendingReportCount = scopedReports.filter((r) => ['SUBMITTED', 'IN_REVIEW'].includes(r.status)).length;
+  const finalEvalCount = scopedEvaluations.filter((e) => e.status === 'EVALUATION_FINAL').length;
+
+  const totalReportPages = Math.max(1, Math.ceil(scopedReports.length / PAGE_SIZE));
+  const safeReportPage = Math.min(reportPage, totalReportPages);
+  const pagedReports = scopedReports.slice((safeReportPage - 1) * PAGE_SIZE, safeReportPage * PAGE_SIZE);
+  const totalEvalPages = Math.max(1, Math.ceil(scopedEvaluations.length / PAGE_SIZE));
+  const safeEvalPage = Math.min(evalPage, totalEvalPages);
+  const pagedEvaluations = scopedEvaluations.slice((safeEvalPage - 1) * PAGE_SIZE, safeEvalPage * PAGE_SIZE);
+  const totalContribPages = Math.max(1, Math.ceil(scopedContributions.length / PAGE_SIZE));
+  const safeContribPage = Math.min(contribPage, totalContribPages);
+  const pagedContributions = scopedContributions.slice((safeContribPage - 1) * PAGE_SIZE, safeContribPage * PAGE_SIZE);
 
   const pageHeading =
     activeSection === 'evaluations'
@@ -729,7 +783,7 @@ export const ProgressReportsPage: React.FC = () => {
       <div className="dash-kpi-grid">
         <div className="dash-kpi-card accent-blue">
           <span className="dash-kpi-label">Tổng báo cáo</span>
-          <strong className="dash-kpi-value">{reports.length}</strong>
+          <strong className="dash-kpi-value">{scopedReports.length}</strong>
           <span className="dash-kpi-sub">Đã duyệt: {approvedReportCount}</span>
         </div>
         <div className="dash-kpi-card accent-warn">
@@ -740,11 +794,11 @@ export const ProgressReportsPage: React.FC = () => {
         <div className="dash-kpi-card accent-green">
           <span className="dash-kpi-label">Đánh giá đã chốt</span>
           <strong className="dash-kpi-value">{finalEvalCount}</strong>
-          <span className="dash-kpi-sub">Tổng phiếu đánh giá: {evaluations.length}</span>
+          <span className="dash-kpi-sub">Tổng phiếu đánh giá: {scopedEvaluations.length}</span>
         </div>
         <div className="dash-kpi-card accent-coral">
           <span className="dash-kpi-label">Ghi nhận đóng góp</span>
-          <strong className="dash-kpi-value">{contributions.length}</strong>
+          <strong className="dash-kpi-value">{scopedContributions.length}</strong>
           <span className="dash-kpi-sub">Minh chứng chia quỹ 70%</span>
         </div>
       </div>
@@ -759,7 +813,16 @@ export const ProgressReportsPage: React.FC = () => {
             <select
               id="mentor-report-project"
               value={selectedProjectId}
-              onChange={(event) => setSelectedProjectId(event.target.value)}
+              onChange={(event) => {
+                const nextId = event.target.value;
+                setSelectedProjectId(nextId);
+                setError('');
+                setNotice('');
+                const nextParams = new URLSearchParams(searchParams);
+                if (nextId) nextParams.set('projectId', nextId);
+                else nextParams.delete('projectId');
+                setSearchParams(nextParams, { replace: true });
+              }}
             >
               {projects.map(({ project }) => (
                 <option key={project.id} value={project.id}>
@@ -974,23 +1037,26 @@ export const ProgressReportsPage: React.FC = () => {
                 onChange={(event) => setContributionDescription(event.target.value)}
               />
             </label>
-            <button type="submit" disabled={busy === 'save-contribution'}>
-              Ghi nhận đóng góp
-            </button>
+            <div className="form-field-full action-bar" style={{ marginTop: 0 }}>
+              <button type="submit" className="button button-primary" disabled={busy === 'save-contribution'}>
+                Ghi nhận đóng góp
+              </button>
+            </div>
           </form>
         </section>
       )}
 
       {activeSection === 'contributions' && isLeader && selectedProject?.team && (
         <section className="section-card" style={{ marginBottom: 20 }}>
-          <h2>Đề xuất phân bổ nội bộ</h2>
-          <p>
-            Tỷ lệ áp dụng trong phần 70% của Team, tổng tỷ lệ thành viên phải là
-            100%. Đây chỉ là đề xuất cần Mentor duyệt, không tạo thanh toán và
-            không thay đổi ledger.
-          </p>
-          <form onSubmit={saveAllocationProposal}>
-            <label>
+          <div className="section-card-header">
+            <h2>Đề xuất phân bổ quỹ 70% nội bộ</h2>
+          </div>
+          <form
+            onSubmit={saveAllocationProposal}
+            className="form-grid"
+            style={{ border: 0, boxShadow: 'none', padding: 0, background: 'transparent' }}
+          >
+            <label className="form-field">
               Từ ngày
               <input
                 type="date"
@@ -999,7 +1065,7 @@ export const ProgressReportsPage: React.FC = () => {
                 onChange={(event) => setAllocationPeriodStart(event.target.value)}
               />
             </label>
-            <label>
+            <label className="form-field">
               Đến ngày
               <input
                 type="date"
@@ -1009,7 +1075,7 @@ export const ProgressReportsPage: React.FC = () => {
               />
             </label>
             {selectedProject.team.members.map((member) => (
-              <label key={member.userId} style={{ display: 'block', marginTop: 8 }}>
+              <label className="form-field" key={member.userId}>
                 {member.fullName} — tỷ lệ (%)
                 <input
                   type="number"
@@ -1027,10 +1093,19 @@ export const ProgressReportsPage: React.FC = () => {
                 />
               </label>
             ))}
-            <p>Tổng tỷ lệ: {(enteredAllocationBps / 100).toFixed(2)}% / 100,00%</p>
-            <label style={{ display: 'block', marginTop: 8 }}>
+            <div className="form-field-full" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span
+                className={`status-badge ${
+                  enteredAllocationBps === 10000 ? 'badge-success' : 'badge-danger'
+                }`}
+              >
+                Tổng tỷ lệ: {(enteredAllocationBps / 100).toFixed(2)}% / 100.00%
+              </span>
+            </div>
+            <label className="form-field form-field-full">
               Lý do đề xuất
               <textarea
+                rows={3}
                 required
                 minLength={3}
                 maxLength={2000}
@@ -1038,25 +1113,28 @@ export const ProgressReportsPage: React.FC = () => {
                 onChange={(event) => setAllocationRationale(event.target.value)}
               />
             </label>
-            <button type="submit" disabled={Boolean(busy)}>
-              {editingAllocationProposalId
-                ? 'Cập nhật đề xuất'
-                : 'Gửi đề xuất'}
-            </button>
-            {editingAllocationProposalId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingAllocationProposalId('');
-                  setAllocationRationale('');
-                  setAllocationShares(
-                    defaultAllocationShares(selectedProject.team!.members),
-                  );
-                }}
-              >
-                Hủy chỉnh sửa
+            <div className="form-field-full action-bar" style={{ marginTop: 0 }}>
+              <button type="submit" className="button button-primary" disabled={Boolean(busy)}>
+                {editingAllocationProposalId
+                  ? 'Cập nhật đề xuất'
+                  : 'Gửi đề xuất'}
               </button>
-            )}
+              {editingAllocationProposalId && (
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => {
+                    setEditingAllocationProposalId('');
+                    setAllocationRationale('');
+                    setAllocationShares(
+                      defaultAllocationShares(selectedProject.team!.members),
+                    );
+                  }}
+                >
+                  Hủy chỉnh sửa
+                </button>
+              )}
+            </div>
           </form>
           <h3>Lịch sử đề xuất</h3>
           {allocationProposals.length === 0 && <p>Chưa có đề xuất phân bổ.</p>}
@@ -1169,42 +1247,45 @@ export const ProgressReportsPage: React.FC = () => {
 
       {activeSection === 'contributions' && (isLeader || (isMentor && Boolean(selectedProject?.team))) && (
         <section className="section-card" style={{ marginBottom: 20 }}>
-          <h2>Báo cáo hiệu suất nhóm</h2>
-          <p>
-            Tổng hợp đóng góp và số đánh giá đã chốt trong kỳ; không hiển thị
-            nội dung phản hồi đánh giá hoặc tự tạo điểm số.
-          </p>
-          <label>
-            Từ ngày
-            <input
-              type="date"
-              required
-              value={performancePeriodStart}
-              onChange={(event) => {
-                setPerformancePeriodStart(event.target.value);
-                setPerformanceSummary(null);
-              }}
-            />
-          </label>
-          <label>
-            Đến ngày
-            <input
-              type="date"
-              required
-              value={performancePeriodEnd}
-              onChange={(event) => {
-                setPerformancePeriodEnd(event.target.value);
-                setPerformanceSummary(null);
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={Boolean(busy) || !performancePeriodStart || !performancePeriodEnd}
-            onClick={loadPerformanceSummary}
-          >
-            Tổng hợp hiệu suất
-          </button>
+          <div className="section-card-header">
+            <h2>Báo cáo hiệu suất nhóm</h2>
+          </div>
+          <div className="form-grid">
+            <label className="form-field">
+              Từ ngày
+              <input
+                type="date"
+                required
+                value={performancePeriodStart}
+                onChange={(event) => {
+                  setPerformancePeriodStart(event.target.value);
+                  setPerformanceSummary(null);
+                }}
+              />
+            </label>
+            <label className="form-field">
+              Đến ngày
+              <input
+                type="date"
+                required
+                value={performancePeriodEnd}
+                onChange={(event) => {
+                  setPerformancePeriodEnd(event.target.value);
+                  setPerformanceSummary(null);
+                }}
+              />
+            </label>
+            <div className="form-field-full action-bar" style={{ marginTop: 0 }}>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={Boolean(busy) || !performancePeriodStart || !performancePeriodEnd}
+                onClick={loadPerformanceSummary}
+              >
+                Tổng hợp hiệu suất
+              </button>
+            </div>
+          </div>
           {performanceSummary && (
             <div>
               <p>
@@ -1241,8 +1322,8 @@ export const ProgressReportsPage: React.FC = () => {
 
       {activeSection === 'reports' && (
         <section>
-          <h2 style={{ marginBottom: 12 }}>Danh sách báo cáo ({reports.length})</h2>
-          {reports.length === 0 && <p className="compact-empty">Chưa có báo cáo nào.</p>}
+          <h2 style={{ marginBottom: 12 }}>Danh sách báo cáo ({scopedReports.length})</h2>
+          {scopedReports.length === 0 && <p className="compact-empty">Chưa có báo cáo nào.</p>}
           <div style={{ display: 'grid', gap: 10 }}>
             {pagedReports.map((report) => {
               const st = formatReportStatusBadge(report.status);
@@ -1367,9 +1448,9 @@ export const ProgressReportsPage: React.FC = () => {
               );
             })}
           </div>
-          {reports.length > PAGE_SIZE && (
+          {scopedReports.length > PAGE_SIZE && (
             <div className="pagination-bar">
-              <span>Trang {reportPage} / {totalReportPages} ({reports.length} báo cáo)</span>
+              <span>Trang {safeReportPage} / {totalReportPages} ({scopedReports.length} báo cáo)</span>
               <div className="btn-group">
                 <button
                   type="button"
@@ -1395,7 +1476,7 @@ export const ProgressReportsPage: React.FC = () => {
 
       {activeSection === 'evaluations' && (
         <section>
-          <h2 style={{ marginBottom: 12 }}>Danh sách đánh giá ({evaluations.length})</h2>
+          <h2 style={{ marginBottom: 12 }}>Danh sách đánh giá ({scopedEvaluations.length})</h2>
           <div style={{ display: 'grid', gap: 10 }}>
             {pagedEvaluations.map((evaluation) => {
               const isOpen = expandedEvalId === evaluation.id;
@@ -1417,7 +1498,8 @@ export const ProgressReportsPage: React.FC = () => {
                     <div className="compact-row-main">
                       <h3 className="compact-row-title">
                         {(isLabAdmin || isMentor)
-                          ? resolveMemberName(evaluation.subjectUserId)
+                          ? evaluation.subjectFullName ||
+                            resolveMemberName(evaluation.subjectUserId)
                           : `Đánh giá kỳ ${evaluation.periodStart} → ${evaluation.periodEnd}`}
                       </h3>
                       <p className="compact-row-meta">
@@ -1461,6 +1543,72 @@ export const ProgressReportsPage: React.FC = () => {
                           </p>
                         </div>
                       )}
+                      {!isMentor && !isLabAdmin && !isEnterprise && evaluation.status === 'EVALUATION_FINAL' && (
+                        <div className="field-helper" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
+                          <p style={{ margin: '2px 0' }}>
+                            <strong>Trạng thái xác nhận của bạn:</strong>{' '}
+                            {evaluation.candidateAcknowledgedAt
+                              ? `Đã xác nhận lúc ${new Date(evaluation.candidateAcknowledgedAt).toLocaleString('vi-VN')}`
+                              : 'Chưa xác nhận'}
+                          </p>
+                          {evaluation.candidateFeedback && (
+                            <p style={{ margin: '4px 0' }}>
+                              <strong>Phản hồi đã gửi:</strong> {evaluation.candidateFeedback}
+                            </p>
+                          )}
+                          <div className="btn-group" style={{ marginTop: 8 }}>
+                            {!evaluation.candidateAcknowledgedAt && (
+                              <button
+                                type="button"
+                                className="button button-primary button-sm"
+                                disabled={Boolean(busy)}
+                                onClick={() =>
+                                  void runAction(
+                                    `ack-eval-${evaluation.id}`,
+                                    () =>
+                                      apiRequest(
+                                        `/talent/evaluations/${evaluation.id}/acknowledge`,
+                                        accessToken!,
+                                        { method: 'POST' },
+                                      ),
+                                    'Đã xác nhận đã đọc phiếu đánh giá từ Mentor.',
+                                  )
+                                }
+                              >
+                                Xác nhận phiếu đánh giá
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="button button-secondary button-sm"
+                              disabled={Boolean(busy)}
+                              onClick={() => {
+                                const feedbackText = window.prompt(
+                                  'Nhập phản hồi của bạn về phiếu đánh giá này (tối thiểu 3 ký tự):',
+                                  evaluation.candidateFeedback || '',
+                                );
+                                if (feedbackText && feedbackText.trim().length >= 3) {
+                                  void runAction(
+                                    `fb-eval-${evaluation.id}`,
+                                    () =>
+                                      apiRequest(
+                                        `/talent/evaluations/${evaluation.id}/feedback`,
+                                        accessToken!,
+                                        {
+                                          method: 'POST',
+                                          body: JSON.stringify({ feedback: feedbackText.trim() }),
+                                        },
+                                      ),
+                                    'Đã gửi phản hồi phiếu đánh giá tới Mentor.',
+                                  );
+                                }
+                              }}
+                            >
+                              {evaluation.candidateFeedback ? 'Cập nhật phản hồi' : 'Gửi phản hồi'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {isMentor && evaluation.status === 'EVALUATION_DRAFT' && (
                         <div className="btn-group">
                           <button
@@ -1478,12 +1626,12 @@ export const ProgressReportsPage: React.FC = () => {
               );
             })}
           </div>
-          {evaluations.length === 0 && (
+          {scopedEvaluations.length === 0 && (
             <p className="compact-empty">Chưa có phiếu đánh giá nào được phép hiển thị.</p>
           )}
-          {evaluations.length > PAGE_SIZE && (
+          {scopedEvaluations.length > PAGE_SIZE && (
             <div className="pagination-bar">
-              <span>Trang {evalPage} / {totalEvalPages} ({evaluations.length} đánh giá)</span>
+              <span>Trang {safeEvalPage} / {totalEvalPages} ({scopedEvaluations.length} đánh giá)</span>
               <div className="btn-group">
                 <button
                   type="button"
@@ -1509,25 +1657,26 @@ export const ProgressReportsPage: React.FC = () => {
 
       {activeSection === 'contributions' && (
         <section>
-          <h2>Danh sách ghi nhận đóng góp ({contributions.length})</h2>
+          <h2>Danh sách ghi nhận đóng góp ({scopedContributions.length})</h2>
           {pagedContributions.map((record) => (
             <article key={record.id} className="report-card">
               <div className="lab-admin-card-header">
                 <strong>
                   Kỳ {record.periodStart} → {record.periodEnd}
-                  {(isLabAdmin || isMentor) && ` · ${resolveMemberName(record.userId)}`}
+                  {(isLabAdmin || isMentor) &&
+                    ` · ${record.memberFullName || resolveMemberName(record.userId)}`}
                 </strong>
                 <span className="status-badge badge-info">Đã ghi nhận</span>
               </div>
               <p style={{ marginTop: 8 }}>{record.description}</p>
             </article>
           ))}
-          {contributions.length === 0 && (
+          {scopedContributions.length === 0 && (
             <p className="compact-empty">Chưa có ghi nhận đóng góp nào.</p>
           )}
-          {contributions.length > PAGE_SIZE && (
+          {scopedContributions.length > PAGE_SIZE && (
             <div className="pagination-bar">
-              <span>Trang {contribPage} / {totalContribPages} ({contributions.length} ghi nhận)</span>
+              <span>Trang {safeContribPage} / {totalContribPages} ({scopedContributions.length} ghi nhận)</span>
               <div className="btn-group">
                 <button
                   type="button"

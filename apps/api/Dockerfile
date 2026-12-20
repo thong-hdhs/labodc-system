@@ -10,7 +10,7 @@ RUN npm ci --workspace=@labodc/shared-types --workspace=@labodc/api --include-wo
 COPY packages/shared-types ./packages/shared-types
 COPY apps/api ./apps/api
 
-RUN npm run build --workspace=@labodc/shared-types && npm run build --workspace=@labodc/api
+RUN npm run build --workspace=@labodc/shared-types && npm run build --workspace=@labodc/api && npm prune --omit=dev
 
 FROM node:20-alpine AS runner
 WORKDIR /workspace

@@ -25,37 +25,37 @@ export class EnterpriseService {
       throw new BadRequestException('Dữ liệu hồ sơ doanh nghiệp không hợp lệ.');
     }
 
-    if (!dto.companyName || dto.companyName.trim().length < 3) {
+    if (typeof dto.companyName !== 'string' || dto.companyName.trim().length < 3) {
       throw new BadRequestException(
         'Tên pháp nhân công ty (companyName) bắt buộc và tối thiểu 3 ký tự.',
       );
     }
 
-    if (!dto.taxCode || !TAX_CODE_REGEX.test(dto.taxCode.trim())) {
+    if (typeof dto.taxCode !== 'string' || !TAX_CODE_REGEX.test(dto.taxCode.trim())) {
       throw new BadRequestException(
         'Mã số thuế (taxCode) không hợp lệ (yêu cầu 10 chữ số hoặc 10-3 chữ số).',
       );
     }
 
-    if (!dto.industry || !dto.industry.trim()) {
+    if (typeof dto.industry !== 'string' || !dto.industry.trim()) {
       throw new BadRequestException('Lĩnh vực hoạt động (industry) là bắt buộc.');
     }
 
-    if (!dto.address || !dto.address.trim()) {
+    if (typeof dto.address !== 'string' || !dto.address.trim()) {
       throw new BadRequestException('Địa chỉ trụ sở (address) là bắt buộc.');
     }
 
-    if (!dto.representativeName || !dto.representativeName.trim()) {
+    if (typeof dto.representativeName !== 'string' || !dto.representativeName.trim()) {
       throw new BadRequestException(
         'Họ tên người đại diện (representativeName) là bắt buộc.',
       );
     }
 
-    if (!dto.contactEmail || !dto.contactEmail.includes('@')) {
+    if (typeof dto.contactEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dto.contactEmail.trim())) {
       throw new BadRequestException('Email liên hệ (contactEmail) không hợp lệ.');
     }
 
-    if (!dto.contactPhone || dto.contactPhone.trim().length < 8) {
+    if (typeof dto.contactPhone !== 'string' || dto.contactPhone.trim().length < 8) {
       throw new BadRequestException(
         'Số điện thoại liên hệ (contactPhone) không hợp lệ.',
       );

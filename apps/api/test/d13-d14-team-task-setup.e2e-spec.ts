@@ -304,8 +304,8 @@ describe('Day 13-14 — Team formation and task setup', () => {
         expect.objectContaining({
           id: 'TASK-PLAN',
           version: '1.0.0-demo',
-          approvalStatus: 'DEMO/NOT_APPROVED',
-          fileReference: null,
+          approvalStatus: 'APPROVED',
+          fileReference: '/api/v1/templates/TASK-PLAN/download',
         }),
       ]),
     );

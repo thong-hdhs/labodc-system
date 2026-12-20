@@ -7,6 +7,7 @@ export enum PaymentOrderStatus {
 
 export interface CreatePayosOrderDto {
   projectId: string;
+  milestoneId?: string | null;
   milestoneName: string;
   amount: number;
   description?: string;
@@ -18,6 +19,7 @@ export interface PayosPaymentOrderEntity {
   id: string;
   orderCode: number;
   projectId: string;
+  milestoneId?: string | null;
   enterpriseUserId: string;
   milestoneName: string;
   amount: number;

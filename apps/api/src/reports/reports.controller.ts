@@ -94,6 +94,7 @@ export class ReportsController {
   @Roles(
     UserRole.MENTOR,
     UserRole.LAB_ADMIN,
+    UserRole.ENTERPRISE,
     UserRole.TALENT,
     UserRole.TALENT_LEADER,
   )
@@ -126,6 +127,18 @@ export class ReportsController {
   @Roles(UserRole.TALENT, UserRole.TALENT_LEADER)
   listTalentReports(@CurrentUser() user: JwtPayload) {
     return this.reports.listTalentReports(user);
+  }
+
+  @Get('enterprise/reports')
+  @Roles(UserRole.ENTERPRISE)
+  listEnterpriseReports(@CurrentUser() user: JwtPayload) {
+    return this.reports.listEnterpriseReports(user);
+  }
+
+  @Get('enterprise/evaluations')
+  @Roles(UserRole.ENTERPRISE)
+  listEnterpriseEvaluations(@CurrentUser() user: JwtPayload) {
+    return this.reports.listEnterpriseEvaluations(user);
   }
 
   @Post('mentor/projects/:projectId/evaluations')

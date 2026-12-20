@@ -7,17 +7,44 @@ export type TaskStatus =
   | 'COMPLETED'
   | 'CANCELLED';
 
-export type TemplateKind = 'TASK' | 'MILESTONE';
+export type TemplateKind = 'TASK' | 'MILESTONE' | 'REPORT';
+export type TemplateApprovalStatus = 'APPROVED' | 'ARCHIVED' | 'DEMO/NOT_APPROVED';
 
 export interface TemplateMetadata {
   id: string;
   name: string;
   kind: TemplateKind;
   version: string;
-  approvalStatus: 'DEMO/NOT_APPROVED';
+  approvalStatus: TemplateApprovalStatus;
   documentName: string;
-  fileReference: null;
+  fileReference: string | null;
   requiredFields: string[];
+  updatedAt?: string;
+}
+
+export interface UpsertTemplateDto {
+  id: string;
+  name: string;
+  kind: TemplateKind;
+  version: string;
+  documentName: string;
+  requiredFields?: string[];
+  approvalStatus?: TemplateApprovalStatus;
+}
+
+export interface BulkImportTaskItemDto {
+  title: string;
+  description?: string;
+  dueAt?: string | null;
+  deliverable?: string;
+  assignmentType?: 'INDIVIDUAL' | 'TEAM' | null;
+  assignedUserId?: string | null;
+}
+
+export interface BulkImportTasksFromTemplateDto {
+  templateId: string;
+  templateVersion: string;
+  items: BulkImportTaskItemDto[];
 }
 
 export interface TaskMilestoneEntity {

@@ -185,6 +185,10 @@ export class FilesService {
     }
 
     const uploaded = await this.storage.verifyUploadedAsset(asset);
+    const formatMatches =
+      asset.resourceType === 'raw' && !uploaded.format
+        ? true
+        : this.normalizeFormat(uploaded.format) === asset.format;
     if (
       uploaded.publicId !== asset.publicId ||
       uploaded.resourceType !== asset.resourceType ||
@@ -192,7 +196,7 @@ export class FilesService {
       uploaded.bytes !== asset.sizeBytes ||
       uploaded.bytes <= 0 ||
       uploaded.bytes > FILE_POLICIES[asset.category].maxBytes ||
-      this.normalizeFormat(uploaded.format) !== asset.format
+      !formatMatches
     ) {
       throw new BadRequestException(
         'Tệp Cloudinary không khớp loại, kích thước hoặc định dạng đã khai báo.',
@@ -299,7 +303,12 @@ export class FilesService {
       throw new BadRequestException('Loại tệp không hợp lệ.');
     }
     const policy = FILE_POLICIES[input.category];
-    const format = policy.mimeTypes[input.mimeType];
+    const format = Object.prototype.hasOwnProperty.call(
+      policy.mimeTypes,
+      input.mimeType,
+    )
+      ? policy.mimeTypes[input.mimeType]
+      : undefined;
     if (
       !format ||
       typeof input.fileName !== 'string' ||

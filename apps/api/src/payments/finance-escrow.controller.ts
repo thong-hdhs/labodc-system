@@ -16,6 +16,8 @@ import {
   AcceptMilestoneDto,
   ConfirmMilestoneEscrowDto,
   CreateProjectMilestoneDto,
+  LabAdvanceMilestoneDto,
+  RecoverLabAdvanceDto,
   RefundMilestoneEscrowDto,
   RequestMilestoneRevisionDto,
   SubmitMilestoneDeliverableDto,
@@ -137,6 +139,28 @@ export class FinanceEscrowController {
   /**
    * Ngày D13: Hoàn trả 100% tiền ký quỹ cột mốc chưa giải ngân về cho Doanh nghiệp (ESCROW_REFUND)
    */
+  @Post('milestones/:id/lab-advance')
+  @Roles(UserRole.LAB_ADMIN, UserRole.SYSTEM_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  issueHybridLabAdvance(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') milestoneId: string,
+    @Body() dto: LabAdvanceMilestoneDto,
+  ) {
+    return this.financeEscrowService.issueHybridLabAdvance(user, milestoneId, dto);
+  }
+
+  @Post('milestones/:id/recover-lab-advance')
+  @Roles(UserRole.LAB_ADMIN, UserRole.SYSTEM_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  recoverHybridLabAdvance(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') milestoneId: string,
+    @Body() dto?: RecoverLabAdvanceDto,
+  ) {
+    return this.financeEscrowService.recoverHybridLabAdvance(user, milestoneId, dto);
+  }
+
   @Post('milestones/:id/refund-escrow')
   @Roles(UserRole.ENTERPRISE, UserRole.LAB_ADMIN, UserRole.SYSTEM_ADMIN)
   @HttpCode(HttpStatus.OK)

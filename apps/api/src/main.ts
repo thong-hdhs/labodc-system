@@ -1,36 +1,8 @@
 import 'reflect-metadata';
-import * as fs from 'fs';
-import * as path from 'path';
+import './preload-env';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { PostgresExceptionFilter } from './common/filters/postgres-exception.filter';
 import { setupSwagger } from './swagger.config';
-
-function loadEnvIfPresent(): void {
-  const candidates = [
-    path.resolve(process.cwd(), '.env'),
-    path.resolve(process.cwd(), '../../.env'),
-  ];
-  for (const envPath of candidates) {
-    if (!fs.existsSync(envPath)) continue;
-    const content = fs.readFileSync(envPath, 'utf8');
-    for (const rawLine of content.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('#')) continue;
-      const eqIndex = line.indexOf('=');
-      if (eqIndex <= 0) continue;
-      const key = line.slice(0, eqIndex).trim();
-      const val = line
-        .slice(eqIndex + 1)
-        .trim()
-        .replace(/^['"]|['"]$/g, '');
-      if (process.env[key] === undefined) {
-        process.env[key] = val;
-      }
-    }
-    break;
-  }
-}
 
 function logProductionSecurityWarnings(): void {
   if (process.env.NODE_ENV !== 'production') return;
@@ -52,19 +24,31 @@ function logProductionSecurityWarnings(): void {
   }
 }
 
-function resolveCorsOrigin(): boolean | string[] {
+function resolveCorsOrigin(): string[] {
   const raw = process.env.CORS_ORIGINS || process.env.CORS_ORIGIN || '';
   const trimmed = raw.trim();
   if (!trimmed || trimmed === '*') {
-    return true;
+    const derivedOrigins = new Set<string>(['http://localhost:5173', 'http://localhost']);
+    const returnUrl = process.env.PAYOS_RETURN_URL?.trim();
+    if (returnUrl) {
+      try {
+        derivedOrigins.add(new URL(returnUrl).origin);
+      } catch {
+        // Bỏ qua URL không hợp lệ
+      }
+    }
+    if (process.env.NODE_ENV === 'production') {
+      console.warn(
+        `[LabOdc Security Warning] CORS_ORIGINS chưa được cấu hình rõ ràng. Đang giới hạn theo danh sách tường minh: ${Array.from(derivedOrigins).join(', ')}`,
+      );
+    }
+    return Array.from(derivedOrigins);
   }
   return trimmed
     .split(',')
     .map((origin) => origin.trim())
-    .filter(Boolean);
+    .filter((origin) => Boolean(origin) && origin !== '*');
 }
-
-loadEnvIfPresent();
 
 async function bootstrap() {
   logProductionSecurityWarnings();
@@ -101,9 +85,11 @@ async function bootstrap() {
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
   });
-  app.useGlobalFilters(new PostgresExceptionFilter());
 
-  const swaggerEnabled = process.env.SWAGGER_ENABLED !== 'false';
+  const swaggerEnabled =
+    process.env.NODE_ENV === 'production'
+      ? process.env.SWAGGER_ENABLED === 'true'
+      : process.env.SWAGGER_ENABLED !== 'false';
   if (swaggerEnabled) {
     setupSwagger(app);
   }

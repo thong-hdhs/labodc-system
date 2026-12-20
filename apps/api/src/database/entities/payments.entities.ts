@@ -4,9 +4,12 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { ProjectProposalOrmEntity } from './projects.entities';
 import {
   LedgerEntryType,
   MilestoneEscrowStatus,
@@ -39,6 +42,18 @@ export class PayosPaymentOrderOrmEntity {
   @Index()
   @Column({ name: 'project_id', type: 'uuid' })
   projectId!: string;
+
+  @ManyToOne(() => ProjectProposalOrmEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'project_id' })
+  project?: ProjectProposalOrmEntity;
+
+  @Index()
+  @Column({ name: 'milestone_id', type: 'uuid', nullable: true })
+  milestoneId!: string | null;
+
+  @ManyToOne(() => ProjectMilestoneOrmEntity, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'milestone_id' })
+  milestone?: unknown;
 
   @Column({ name: 'enterprise_user_id', type: 'uuid' })
   enterpriseUserId!: string;
@@ -124,6 +139,10 @@ export class ProjectMilestoneOrmEntity {
   @Column({ name: 'project_id', type: 'uuid' })
   projectId!: string;
 
+  @ManyToOne(() => ProjectProposalOrmEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'project_id' })
+  project?: ProjectProposalOrmEntity;
+
   @Column({ name: 'enterprise_user_id', type: 'uuid' })
   enterpriseUserId!: string;
 
@@ -181,6 +200,23 @@ export class ProjectMilestoneOrmEntity {
   @Column({ name: 'refund_reason', type: 'text', nullable: true })
   refundReason!: string | null;
 
+  @Column({ name: 'is_late_payment', type: 'boolean', default: false })
+  isLatePayment!: boolean;
+
+  @Column({ name: 'lab_advance_status', type: 'varchar', length: 24, default: 'NONE' })
+  labAdvanceStatus!: 'NONE' | 'ADVANCED' | 'RECOVERED';
+
+  @Column({
+    name: 'lab_advance_amount',
+    type: 'bigint',
+    default: 0,
+    transformer: bigintNumberTransformer,
+  })
+  labAdvanceAmount!: number;
+
+  @Column({ name: 'lab_advance_note', type: 'text', nullable: true })
+  labAdvanceNote!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 
@@ -200,6 +236,10 @@ export class LedgerEntryOrmEntity {
   @Index()
   @Column({ name: 'milestone_id', type: 'uuid' })
   milestoneId!: string;
+
+  @ManyToOne(() => ProjectMilestoneOrmEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'milestone_id' })
+  milestone?: ProjectMilestoneOrmEntity;
 
   @Column({
     name: 'order_code',
@@ -475,6 +515,10 @@ export class ProjectClosureDossierOrmEntity {
   @Index({ unique: true })
   @Column({ name: 'project_id', type: 'uuid', unique: true })
   projectId!: string;
+
+  @ManyToOne(() => ProjectProposalOrmEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'project_id' })
+  project?: ProjectProposalOrmEntity;
 
   @Column({ name: 'project_code', type: 'varchar', length: 64 })
   projectCode!: string;

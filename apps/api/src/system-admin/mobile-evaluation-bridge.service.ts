@@ -68,6 +68,18 @@ export class MobileEvaluationBridgeService implements OnModuleInit {
       );
     }
 
+    for (const m of dto.members) {
+      if (
+        !Number.isInteger(m.contributionPercent) ||
+        m.contributionPercent < 0 ||
+        m.contributionPercent > 100
+      ) {
+        throw new BadRequestException(
+          `Tỷ lệ đóng góp của ${m.memberEmail} phải là số nguyên từ 0 đến 100%.`,
+        );
+      }
+    }
+
     const totalPercent = dto.members.reduce(
       (sum, m) => sum + m.contributionPercent,
       0,
@@ -117,7 +129,13 @@ export class MobileEvaluationBridgeService implements OnModuleInit {
     };
 
     this.reconciliations.push(entity);
-    void this.recordStore?.append('D26_EVAL_RECONCILIATION', entity);
+    if (this.recordStore) {
+      this.recordStore
+        .append('D26_EVAL_RECONCILIATION', entity)
+        .catch((err) =>
+          console.error('[LabOdc] Failed to persist D26_EVAL_RECONCILIATION:', err),
+        );
+    }
     return entity;
   }
 

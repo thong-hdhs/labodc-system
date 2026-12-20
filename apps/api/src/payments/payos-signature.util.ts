@@ -1,11 +1,24 @@
 import * as crypto from 'crypto';
 import { PayosWebhookDataPayload } from './payos-spike.types';
 
+const DEFAULT_SANDBOX_CHECKSUM = 'labodc_payos_sandbox_checksum_secret_2026';
+
 export function getPayosChecksumKey(): string {
-  return (
-    process.env.PAYOS_CHECKSUM_KEY ||
-    'labodc_payos_sandbox_checksum_secret_2026'
-  );
+  const configured = process.env.PAYOS_CHECKSUM_KEY?.trim();
+  if (process.env.PAYMENT_MODE === 'PRODUCTION') {
+    if (
+      !configured ||
+      configured === DEFAULT_SANDBOX_CHECKSUM ||
+      configured === 'labodc_payos_sandbox_checksum_2026' ||
+      configured.startsWith('CHANGE_ME_')
+    ) {
+      throw new Error(
+        'PAYOS_CHECKSUM_KEY thật từ PayOS bắt buộc phải được cấu hình khi PAYMENT_MODE=PRODUCTION.',
+      );
+    }
+    return configured;
+  }
+  return configured || DEFAULT_SANDBOX_CHECKSUM;
 }
 
 export function createPayosOrderSignature(params: {
@@ -28,15 +41,49 @@ export function createPayosOrderSignature(params: {
   return crypto.createHmac('sha256', key).update(canonicalData).digest('hex');
 }
 
+function formatPayosValue(val: unknown): string {
+  if (val === undefined || val === null) {
+    return '';
+  }
+  if (Array.isArray(val)) {
+    return JSON.stringify(
+      val.map((item) =>
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? sortObjectKeysAscii(item as Record<string, unknown>)
+          : item,
+      ),
+    );
+  }
+  if (typeof val === 'object') {
+    return JSON.stringify(sortObjectKeysAscii(val as Record<string, unknown>));
+  }
+  return String(val);
+}
+
+function sortObjectKeysAscii(
+  obj: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.keys(obj)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .reduce<Record<string, unknown>>((acc, key) => {
+      acc[key] = obj[key];
+      return acc;
+    }, {});
+}
+
 export function createPayosWebhookSignature(
   data: PayosWebhookDataPayload,
   checksumKey?: string,
 ): string {
   const key = checksumKey || getPayosChecksumKey();
-  const sortedEntries = Object.entries(data)
-    .filter(([, val]) => val !== undefined && val !== null)
-    .sort(([keyA], [keyB]) => keyA.localeCompare(keyB))
-    .map(([k, v]) => `${k}=${v}`)
+  // Chuẩn PayOS v2: giữ nguyên mọi key (kể cả giá trị null/undefined -> chuỗi rỗng)
+  // và sắp xếp khóa theo thứ tự bảng chữ cái ASCII chuẩn.
+  const sortedEntries = Object.keys(data)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(
+      (k) =>
+        `${k}=${formatPayosValue((data as unknown as Record<string, unknown>)[k])}`,
+    )
     .join('&');
 
   return crypto.createHmac('sha256', key).update(sortedEntries).digest('hex');
